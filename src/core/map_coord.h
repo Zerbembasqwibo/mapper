@@ -87,11 +87,22 @@ public:
 		//unused     1 << 3,
 		HolePoint  = 1 << 4,
 		DashPoint  = 1 << 5,
-		//...
+		
+		// OCAD-kompatibilitet: OCADs egna punktflaggor sparas oförändrade
+		// så att de kan skrivas tillbaka exakt vid export till OCAD.
+		OcdKnown          = 1 << 6,   ///< Punkten kommer från en OCAD-fil.
+		OcdCornerPoint    = 1 << 7,   ///< OCAD: hörnpunkt (Y-flagga 0x01)
+		OcdDashPoint      = 1 << 8,   ///< OCAD: streckpunkt (Y-flagga 0x08)
+		OcdNoLeftLine     = 1 << 9,   ///< OCAD: ingen vänsterlinje (X-flagga 0x04)
+		OcdNoRightLine    = 1 << 10,  ///< OCAD: ingen högerlinje (Y-flagga 0x04)
+		OcdVirtualLine    = 1 << 11,  ///< OCAD: kantlinje/virtuell linje (X-flagga 0x08)
+		OcdImplicitClose  = 1 << 12,  ///< Slutpunkt som OOM lagt till i en OCAD-yta; skrivs inte tillbaka.
+		MaskOcdFlags = OcdKnown | OcdCornerPoint | OcdDashPoint | OcdNoLeftLine | OcdNoRightLine | OcdVirtualLine,
+		
 		// Special masks for VirtualPath::copy().
 		// CurveStart is handled explicitly there.
-		MaskCopiedFlagsAtStart = GapPoint | DashPoint,
-		MaskCopiedFlagsAtEnd   = GapPoint | DashPoint | HolePoint | ClosePoint,
+		MaskCopiedFlagsAtStart = GapPoint | DashPoint | MaskOcdFlags,
+		MaskCopiedFlagsAtEnd   = GapPoint | DashPoint | HolePoint | ClosePoint | MaskOcdFlags | OcdImplicitClose,
 	};
 	Q_DECLARE_FLAGS(Flags, Flag)
 	

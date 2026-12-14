@@ -186,3 +186,9 @@ jobs:
           -DVCPKG_CRT_LINKAGE=dynamic
           -DCMAKE_C_COMPILER=cl
           -DCMAKE_CXX_COMPILER=cl
+    - name: Ladda upp installationspaket
+      uses: actions/upload-artifact@v4
+      with:
+        name: mapper-windows
+        path: build/OpenOrienteering-Mapper-*
+        if-no-files-found: warn

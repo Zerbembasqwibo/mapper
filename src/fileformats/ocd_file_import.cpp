@@ -1842,6 +1842,9 @@ void OcdFileImport::setupPointSymbolPattern(PointSymbol* symbol, std::size_t dat
 				element_symbol->color = convertColor(element->color);
 				auto element_object = new OcdImportedPathObject(element_symbol);
 				fillPathCoords(element_object, true, element->num_coords, coords);
+				// OCAD-kompatibilitet: gäller bara kartobjekt, inte symbolelement.
+				for (auto& c : element_object->coords)
+					c.setFlags(c.flags() & ~MapCoord::Flags(MapCoord::OcdImplicitClose));
 				element_object->recalculateParts();
 				symbol->addElement(symbol->getNumElements(), element_object, element_symbol);
 			}
@@ -2151,6 +2154,20 @@ void OcdFileImport::setPointFlags(OcdImportedPathObject* object, quint32 pos, bo
 		object->coords[pos-1].setCurveStart(true);
 	if ((ocd_point.y & Ocd::OcdPoint32::FlagDash) || (ocd_point.y & Ocd::OcdPoint32::FlagCorner))
 		object->coords[pos].setDashPoint(true);
+	
+	// OCAD-kompatibilitet: kom ihåg OCADs exakta punktflaggor.
+	auto flags = object->coords[pos].flags() | MapCoord::OcdKnown;
+	if (ocd_point.y & Ocd::OcdPoint32::FlagCorner)
+		flags |= MapCoord::OcdCornerPoint;
+	if (ocd_point.y & Ocd::OcdPoint32::FlagDash)
+		flags |= MapCoord::OcdDashPoint;
+	if (ocd_point.x & Ocd::OcdPoint32::FlagLeft)
+		flags |= MapCoord::OcdNoLeftLine;
+	if (ocd_point.y & Ocd::OcdPoint32::FlagRight)
+		flags |= MapCoord::OcdNoRightLine;
+	if (ocd_point.x & Ocd::OcdPoint32::FlagVirtual)
+		flags |= MapCoord::OcdVirtualLine;
+	object->coords[pos].setFlags(flags);
 	if (ocd_point.y & Ocd::OcdPoint32::FlagHole && pos > 1 && is_area)
 		setPathHolePoint(object, pos - 1);
 }
@@ -2183,7 +2200,9 @@ void OcdFileImport::fillPathCoords(OcdImportedPathObject *object, bool is_area, 
 			{
 				// This segment has the canonical closed form: The coordinates
 				// of the last point are identical to the first point.
-				object->coords[i].setFlags(coord.flags());
+				// OCAD-kompatibilitet: slutpunkten behåller sina egna OCAD-flaggor.
+				auto const own_ocd_flags = object->coords[i].flags() & MapCoord::MaskOcdFlags;
+				object->coords[i].setFlags((coord.flags() & ~MapCoord::Flags(MapCoord::MaskOcdFlags)) | own_ocd_flags);
 			}
 			else if (is_area)
 			{
@@ -2191,6 +2210,8 @@ void OcdFileImport::fillPathCoords(OcdImportedPathObject *object, bool is_area, 
 				// by inserting an extra end point.
 				using difference_type = decltype(object->coords)::difference_type;
 				auto const after_i = begin(object->coords) + static_cast<difference_type>(i + 1);
+				// OCAD-kompatibilitet: markera punkten så att den inte skrivs tillbaka.
+				coord.setFlags(coord.flags() | MapCoord::OcdImplicitClose);
 				object->coords.insert(after_i, coord);
 				object->coords[i].setHolePoint(false);
 				++i;

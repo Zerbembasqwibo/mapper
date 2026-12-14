@@ -1654,13 +1654,15 @@ void FileFormatTest::ocdPathImportTest()
 	for (int i = 0; i < expected.size; ++i)
 	{
 		// Provide the current index when failing.
-		if (path_object.getCoordinate(i).flags() != MapCoord::Flags(expected.data[i]))
+		// OCAD-kompatibilitet: de extra OCAD-flaggorna ingår inte i jämförelsen.
+		auto const ocd_mask = ~MapCoord::Flags(MapCoord::MaskOcdFlags | MapCoord::OcdImplicitClose);
+		if ((path_object.getCoordinate(i).flags() & ocd_mask) != MapCoord::Flags(expected.data[i]))
 		{
 			auto err = QString::fromLatin1("Compared flags are not the same at index %1\n"
 			                               "   Actual  : %2\n"
 			                               "   Expected: %3"
 			                               ).arg(QString::number(i),
-			                                     QString::number(path_object.getCoordinate(i).flags()),
+			                                     QString::number(path_object.getCoordinate(i).flags() & ocd_mask),
 			                                     QString::number(expected.data[i])
 			                               );
 			QFAIL(qPrintable(err));
@@ -1780,6 +1782,14 @@ void FileFormatTest::ocdAreaSymbolTest()
 			
 			// OC*D doesn't have pattern origin.
 			expected_path.setPatternOrigin({});
+			
+			// OCAD-kompatibilitet: de extra OCAD-flaggorna ingår inte i jämförelsen.
+			auto& actual_path = *const_cast<Object&>(actual_object).asPath();
+			for (auto k = 0u; k < actual_path.getCoordinateCount(); ++k)
+			{
+				auto& coord = actual_path.getCoordinateRef(k);
+				coord.setFlags(coord.flags() & ~MapCoord::Flags(MapCoord::MaskOcdFlags | MapCoord::OcdImplicitClose));
+			}
 			
 			// Mapper may store rotation even if there are no rotatable patterns (left).
 			if (!expected_symbol.hasRotatableFillPattern())

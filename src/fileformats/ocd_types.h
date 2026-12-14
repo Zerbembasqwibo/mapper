@@ -231,7 +231,8 @@ namespace Ocd
 		{
 			FlagCtl1 = 0x01,
 			FlagCtl2 = 0x02,
-			FlagLeft = 0x04
+			FlagLeft = 0x04,
+			FlagVirtual = 0x08   // Kantlinje/virtuell linje (OCAD)
 		};
 		
 		// Flags in Y coordinate

@@ -2642,6 +2642,20 @@ QByteArray OcdFileExport::exportTextObject(const TextObject* text, typename OcdO
 }
 
 
+namespace {
+
+/// OCAD-kompatibilitet: en slutpunkt som OOM själv lade till i en
+/// OCAD-yta vid import skrivs inte tillbaka (OCAD-ytor är alltid slutna).
+bool isImplicitOcdClosePoint(const MapCoord& point, const Symbol* symbol)
+{
+	return (point.flags() & MapCoord::OcdImplicitClose)
+	       && point.isClosePoint()
+	       && symbol && (symbol->getContainedTypes() & Symbol::Area);
+}
+
+}  // namespace
+
+
 template< class OcdObject >
 QByteArray OcdFileExport::exportObjectCommon(const Object* object, OcdObject& ocd_object, typename OcdObject::IndexEntryType& entry)
 {
@@ -2666,7 +2680,10 @@ QByteArray OcdFileExport::exportObjectCommon(const Object* object, OcdObject& oc
 		}
 		break;
 	default:
-		ocd_object.num_items = decltype(ocd_object.num_items)(coords.size());
+		ocd_object.num_items = decltype(ocd_object.num_items)(
+		    std::count_if(begin(coords), end(coords), [object](const MapCoord& c) {
+		        return !isImplicitOcdClosePoint(c, object->getSymbol());
+		    }));
 	}
 	
 	handleObjectExtras(object, ocd_object, entry);
@@ -2961,8 +2978,29 @@ quint16 OcdFileExport::exportCoordinates(const MapCoordVector& coords, const Sym
 		else if (point.nativeY() < top_right.nativeY())
 			top_right.setNativeY(point.nativeY());
 		
+		// OCAD-kompatibilitet: en slutpunkt som OOM själv lade till i en yta
+		// vid import skrivs inte tillbaka (OCAD-ytor är alltid slutna).
+		if (isImplicitOcdClosePoint(point, symbol))
+		{
+			curve_continue = false;
+			curve_start = false;
+			hole_point = point.isHolePoint();
+			continue;
+		}
+		
 		auto p = convertPoint(point);
-		if (point.isDashPoint())
+		auto const flags = point.flags();
+		bool const ocd_known = flags & MapCoord::OcdKnown;
+		bool const ocd_had_dash = flags & (MapCoord::OcdCornerPoint | MapCoord::OcdDashPoint);
+		if (ocd_known && (point.isClosePoint() || point.isDashPoint() == ocd_had_dash))
+		{
+			// Oförändrad sedan import: skriv OCADs ursprungliga hörn-/streckflaggor.
+			if (flags & MapCoord::OcdCornerPoint)
+				p.y |= Ocd::OcdPoint32::FlagCorner;
+			if (flags & MapCoord::OcdDashPoint)
+				p.y |= Ocd::OcdPoint32::FlagDash;
+		}
+		else if (point.isDashPoint())
 		{
 			if (!symbol || symbol->getType() != Symbol::Line)
 				p.y |= Ocd::OcdPoint32::FlagCorner;
@@ -2975,6 +3013,12 @@ quint16 OcdFileExport::exportCoordinates(const MapCoordVector& coords, const Sym
 					p.y |= Ocd::OcdPoint32::FlagCorner;
 			}
 		}
+		if (flags & MapCoord::OcdNoLeftLine)
+			p.x |= Ocd::OcdPoint32::FlagLeft;
+		if (flags & MapCoord::OcdNoRightLine)
+			p.y |= Ocd::OcdPoint32::FlagRight;
+		if (flags & MapCoord::OcdVirtualLine)
+			p.x |= Ocd::OcdPoint32::FlagVirtual;
 		if (curve_start)
 			p.x |= Ocd::OcdPoint32::FlagCtl1;
 		if (hole_point)
