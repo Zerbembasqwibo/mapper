@@ -177,7 +177,7 @@ jobs:
         persist-credentials: false
     - name: Build
       id: build
-      uses: OpenOrienteering/mapper-vcpkg/.github/actions/build-mapper@main
+      uses: Zerbembasqwibo/mapper-vcpkg/.github/actions/build-mapper@main
       with:
         target_triplet: x64-windows-dynamic-release
         host_triplet: x64-windows-dynamic-release
