@@ -1,0 +1,19 @@
+#ifndef DISTANCE_CHECK_T_H
+#define DISTANCE_CHECK_T_H
+#include <QObject>
+class DistanceCheckTest : public QObject
+{
+	Q_OBJECT
+public:
+	explicit DistanceCheckTest(QObject* parent = nullptr);
+private slots:
+	void initTestCase();
+	void builtinRules();
+	void csvWithTitleRowsAndCommas();
+	void stoneNearCliffWarns();
+	void stoneNearContourIsAllowed();
+	void brokenGroundDotsAreMovedApart();
+	void depressionMustNotTouchContour();
+	void enlargedMapScalesDistances();
+};
+#endif

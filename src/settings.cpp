@@ -169,6 +169,9 @@ Settings::Settings()
 	
 	// Paint On Template tool settings
 	registerSetting(PaintOnTemplateTool_Colors, "PaintOnTemplateTool/colors", QLatin1String("FF0000,FFFF00,00FF00,DB00D9,0000FF,D15C00,000000"));
+	registerSetting(DistanceCheck_Mode, "DistanceCheck/mode", int(DistanceCheck_Move));
+	registerSetting(DistanceCheck_MaxMoveMM, "DistanceCheck/max_move_mm", 0.5);
+	registerSetting(DistanceCheck_RulesFile, "DistanceCheck/rules_file", QVariant(QString{}));
 
 	QSettings settings;
 	

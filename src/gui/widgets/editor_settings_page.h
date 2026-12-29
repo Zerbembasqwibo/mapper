@@ -29,6 +29,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QLineEdit;
 class QSpinBox;
 class QWidget;
 
@@ -71,6 +72,10 @@ private:
 	
 	QSpinBox* rectangle_helper_cross_radius;
 	QCheckBox* rectangle_preview_line_width;
+	
+	QComboBox* distance_check_mode;
+	QDoubleSpinBox* distance_check_max_move;
+	QLineEdit* distance_check_rules_file;
 };
 
 

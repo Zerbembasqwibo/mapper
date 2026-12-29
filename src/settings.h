@@ -77,7 +77,18 @@ public:
 		HomeScreen_TipsVisible,
 		HomeScreen_CurrentTip,
 		PaintOnTemplateTool_Colors,
+		DistanceCheck_Mode,
+		DistanceCheck_MaxMoveMM,
+		DistanceCheck_RulesFile,
 		END_OF_SETTINGSENUM /* Don't add items below this line. */
+	};
+	
+	/// Modes of the distance check when drawing point objects.
+	enum DistanceCheckMode
+	{
+		DistanceCheck_Off = 0,
+		DistanceCheck_Warn,
+		DistanceCheck_Move
 	};
 	
 	enum DeleteBezierPointAction

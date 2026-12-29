@@ -239,6 +239,7 @@ set(Mapper_Common_SRCS
   tools/cutout_tool.cpp
   tools/distribute_points_tool.cpp
   tools/draw_line_and_area_tool.cpp
+  tools/distance_check.cpp
   tools/draw_point_tool.cpp
   tools/draw_point_gps_tool.cpp
   tools/draw_path_tool.cpp

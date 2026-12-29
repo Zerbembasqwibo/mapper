@@ -21,6 +21,7 @@
 
 #include "draw_point_tool.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <Qt>
@@ -40,7 +41,9 @@
 #include <QRgb>
 #include <QString>
 #include <QStringList>
+#include <QToolTip>
 
+#include "settings.h"
 #include "core/map.h"
 #include "core/map_coord.h"
 #include "core/map_view.h"
@@ -48,10 +51,12 @@
 #include "core/renderables/renderable.h"
 #include "core/symbols/symbol.h"
 #include "core/symbols/point_symbol.h"
+#include "gui/main_window.h"
 #include "gui/modifier_key.h"
 #include "gui/widgets/key_button_bar.h"
 #include "gui/map/map_editor.h"
 #include "gui/map/map_widget.h"
+#include "tools/distance_check.h"
 #include "tools/tool.h"
 #include "tools/tool_base.h"
 #include "tools/tool_helpers.h"
@@ -139,6 +144,11 @@ void DrawPointTool::createObject()
 {
 	PointObject* point = preview_object->duplicate()->asPoint();
 	
+	// Distance check (ISOM 2017-2). Alt skips the check for one click.
+	auto const mode = Settings::getInstance().getSetting(Settings::DistanceCheck_Mode).toInt();
+	if (mode != Settings::DistanceCheck_Off && !(active_modifiers & Qt::AltModifier))
+		checkDistances(*point, mode == Settings::DistanceCheck_Move);
+	
 	int index = map()->addObject(point);
 	map()->clearObjectSelection(false);
 	map()->addObjectToSelection(point, true);
@@ -147,6 +157,60 @@ void DrawPointTool::createObject()
 	auto undo_step = new DeleteObjectsUndoStep(map());
 	undo_step->addObject(index);
 	map()->push(undo_step);
+}
+
+void DrawPointTool::checkDistances(PointObject& point, bool may_move)
+{
+	QString error;
+	auto const rules = DistanceRules::fromSettings(&error);
+	if (rules.isEmpty())
+		return;
+	DistanceChecker const checker(*map(), rules);
+	auto const position = point.getCoordF();
+	auto violations = checker.check(point, position);
+	if (violations.empty())
+	{
+		if (!error.isEmpty())
+			mainWindow()->showStatusBarMessage(error, 8000);
+		return;
+	}
+	
+	QString message;
+	auto const asks_to_move = std::any_of(violations.begin(), violations.end(), [](auto const& v) { return v.asksToMove(); });
+	if (may_move && asks_to_move)
+	{
+		auto const max_move = Settings::getInstance().getSetting(Settings::DistanceCheck_MaxMoveMM).toDouble();
+		MapCoordF new_position;
+		if (checker.findPosition(point, position, max_move, new_position))
+		{
+			auto const moved = std::sqrt(position.distanceSquaredTo(new_position)) / checker.scaleFactor();
+			auto const metres = moved * 15.0;  // ISOM mm at 1:15 000
+			point.setPosition(new_position);
+			point.update();
+			QLocale const locale(QLocale::Swedish, QLocale::Sweden);
+			message = tr("Flyttad %1 mm (%2 m) för att uppfylla minsta avstånd:")
+			          .arg(locale.toString(moved, 'f', 2), locale.toString(metres, 'f', 1))
+			          + QLatin1Char('\n') + DistanceChecker::describe(violations)
+			          + QLatin1Char('\n') + tr("Ångra med Ctrl+Z. Håll Alt när du klickar för att lägga utan kontroll.");
+			violations = checker.check(point, new_position);
+			if (!violations.empty())
+				message += QLatin1Char('\n') + tr("Kvar på nya platsen:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
+		}
+		else
+		{
+			message = tr("Ingen giltig plats inom %1 mm. Punkten ligger där du klickade:")
+			          .arg(QLocale(QLocale::Swedish, QLocale::Sweden).toString(max_move, 'f', 2))
+			          + QLatin1Char('\n') + DistanceChecker::describe(violations);
+		}
+	}
+	else
+	{
+		message = tr("Avståndsvarning:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
+	}
+	
+	mainWindow()->showStatusBarMessage(QString(message).replace(QLatin1Char('\n'), QLatin1String(" | ")), 12000);
+	if (!editor->isInMobileMode() && cur_map_widget)
+		QToolTip::showText(cur_map_widget->mapToGlobal(cur_pos), message, cur_map_widget);
 }
 
 void DrawPointTool::leaveEvent(QEvent* /*unused*/)

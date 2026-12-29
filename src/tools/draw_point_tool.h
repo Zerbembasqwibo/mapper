@@ -75,6 +75,12 @@ protected:
 	void createObject();
 	
 	/**
+	 * Checks minimum distances (ISOM 2017-2) for a new point object,
+	 * moves it if allowed and needed, and tells the user.
+	 */
+	void checkDistances(PointObject& point, bool may_move);
+	
+	/**
 	 * Calculates the object's rotation for the given mouse position.
 	 * 
 	 * Return 0 if the user didn't dragged the mouse away the minimum distance

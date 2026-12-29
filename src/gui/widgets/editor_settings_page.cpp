@@ -23,6 +23,10 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QToolButton>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -113,6 +117,34 @@ EditorSettingsPage::EditorSettingsPage(QWidget* parent)
 	layout->addRow(rectangle_preview_line_width);
 	
 	
+	layout->addItem(Util::SpacerItem::create(this));
+	layout->addRow(Util::Headline::create(tr("Avståndskontroll (ISOM 2017-2):")));
+	
+	distance_check_mode = new QComboBox();
+	distance_check_mode->addItem(tr("Av"), int(Settings::DistanceCheck_Off));
+	distance_check_mode->addItem(tr("Varna"), int(Settings::DistanceCheck_Warn));
+	distance_check_mode->addItem(tr("Flytta automatiskt"), int(Settings::DistanceCheck_Move));
+	layout->addRow(tr("När en punkt hamnar för nära:"), distance_check_mode);
+	
+	distance_check_max_move = Util::SpinBox::create(2, 0.05, 2.0, tr("mm", "millimeters"), 0.05);
+	distance_check_max_move->setToolTip(tr("Mätt på kartan i 1:15 000. Förstorade kartor räknas om."));
+	layout->addRow(tr("Högsta automatiska flytt:"), distance_check_max_move);
+	
+	distance_check_rules_file = new QLineEdit();
+	distance_check_rules_file->setPlaceholderText(tr("Inbyggda regler"));
+	distance_check_rules_file->setClearButtonEnabled(true);
+	auto* rules_button = new QToolButton();
+	rules_button->setText(tr("Välj…"));
+	auto* rules_row = new QHBoxLayout();
+	rules_row->addWidget(distance_check_rules_file, 1);
+	rules_row->addWidget(rules_button);
+	layout->addRow(tr("Regelfil (CSV):"), rules_row);
+	connect(rules_button, &QAbstractButton::clicked, this, [this]() {
+		auto const path = QFileDialog::getOpenFileName(this, tr("Välj regelfil"), distance_check_rules_file->text(), tr("CSV-filer (*.csv *.txt)"));
+		if (!path.isEmpty())
+			distance_check_rules_file->setText(path);
+	});
+	
 	connect(antialiasing, &QAbstractButton::toggled, text_antialiasing, &QCheckBox::setEnabled);
 	
 	updateWidgets();
@@ -147,6 +179,9 @@ void EditorSettingsPage::apply()
 	setSetting(Settings::EditTool_DeleteBezierPointActionAlternative, edit_tool_delete_bezier_point_action_alternative->currentData());
 	setSetting(Settings::RectangleTool_HelperCrossRadiusMM, rectangle_helper_cross_radius->value());
 	setSetting(Settings::RectangleTool_PreviewLineWidth, rectangle_preview_line_width->isChecked());
+	setSetting(Settings::DistanceCheck_Mode, distance_check_mode->currentData());
+	setSetting(Settings::DistanceCheck_MaxMoveMM, distance_check_max_move->value());
+	setSetting(Settings::DistanceCheck_RulesFile, distance_check_rules_file->text().trimmed());
 }
 
 void EditorSettingsPage::reset()
@@ -176,6 +211,10 @@ void EditorSettingsPage::updateWidgets()
 	
 	rectangle_helper_cross_radius->setValue(getSetting(Settings::RectangleTool_HelperCrossRadiusMM).toInt());
 	rectangle_preview_line_width->setChecked(getSetting(Settings::RectangleTool_PreviewLineWidth).toBool());
+	
+	distance_check_mode->setCurrentIndex(distance_check_mode->findData(getSetting(Settings::DistanceCheck_Mode).toInt()));
+	distance_check_max_move->setValue(getSetting(Settings::DistanceCheck_MaxMoveMM).toDouble());
+	distance_check_rules_file->setText(getSetting(Settings::DistanceCheck_RulesFile).toString());
 }
 
 
