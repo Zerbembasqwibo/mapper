@@ -115,10 +115,10 @@ void DistanceCheckTest::builtinRules()
 
 void DistanceCheckTest::csvWithTitleRowsAndCommas()
 {
-	auto const text = QStringLiteral(
+	auto const text = QString::fromUtf8(
 	    "Avståndsregler,,,\n"
 	    "\n"
-	    "Nr,Symbol A,Mått mm (1:15\u00a0000),Mått mm (1:10 000),Nivå,Appens åtgärd,Kontrolleras,A-kod,B-kod,Regel-kod\n"
+	    "Nr,Symbol A,Mått mm (1:15\xc2\xa0" "000),Mått mm (1:10 000),Nivå,Appens åtgärd,Kontrolleras,A-kod,B-kod,Regel-kod\n"
 	    "1,Sten,\"0,15\",\"0,225\",Krav,Flytta,Vid placering,\"204;205\",punkt,gap\n");
 	QString error;
 	auto const rules = DistanceRules::fromCsv(text, &error);

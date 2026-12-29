@@ -101,8 +101,8 @@ QString colourGroup(const Symbol* symbol)
 	{
 	case 1:  return QStringLiteral("brun");
 	case 2:  return QStringLiteral("svart");
-	case 3:  return QStringLiteral("blå");
-	case 4:  return QStringLiteral("grön");
+	case 3:  return QString::fromUtf8("blå");
+	case 4:  return QString::fromUtf8("grön");
 	case 5:  return QStringLiteral("svart");
 	default: return {};
 	}
@@ -212,12 +212,12 @@ bool atomMatches(QString atom, const Symbol* symbol, const Symbol* other, const 
 		return isImpassable(symbol);
 	if (atom == QLatin1String("samma"))
 		return selectorMatches(rule.selector_a, symbol, other, rule);
-	if (atom == QStringLiteral("samma-färg"))
+	if (atom == QString::fromUtf8("samma-färg"))
 		return !colourGroup(symbol).isEmpty() && colourGroup(symbol) == colourGroup(other);
-	if (atom == QStringLiteral("annan-färg"))
+	if (atom == QString::fromUtf8("annan-färg"))
 		return colourGroup(symbol) != colourGroup(other);
 	if (atom == QLatin1String("brun") || atom == QLatin1String("svart")
-	    || atom == QStringLiteral("blå") || atom == QStringLiteral("grön"))
+	    || atom == QString::fromUtf8("blå") || atom == QString::fromUtf8("grön"))
 		return colourGroup(symbol) == atom;
 	return false;  // "-" and unknown words never match
 }
@@ -365,9 +365,9 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 		return -1;
 	};
 	auto const col_nr     = column([](const QString& h) { return h == QLatin1String("nr"); });
-	auto const col_mm     = column([](const QString& h) { return h.startsWith(QStringLiteral("mått mm (1:15")); });
-	auto const col_level  = column([](const QString& h) { return h == QStringLiteral("nivå"); });
-	auto const col_action = column([](const QString& h) { return h == QStringLiteral("appens åtgärd"); });
+	auto const col_mm     = column([](const QString& h) { return h.startsWith(QString::fromUtf8("mått mm (1:15")); });
+	auto const col_level  = column([](const QString& h) { return h == QString::fromUtf8("nivå"); });
+	auto const col_action = column([](const QString& h) { return h == QString::fromUtf8("appens åtgärd"); });
 	auto const col_when   = column([](const QString& h) { return h == QLatin1String("kontrolleras"); });
 	auto const col_a      = column([](const QString& h) { return h == QLatin1String("a-kod"); });
 	auto const col_b      = column([](const QString& h) { return h == QLatin1String("b-kod"); });
@@ -375,7 +375,7 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 	if (col_mm < 0 || col_level < 0 || col_action < 0 || col_a < 0 || col_b < 0 || col_kind < 0)
 	{
 		if (error)
-			*error = QStringLiteral("Regelfilen saknar någon av kolumnerna Mått mm (1:15 000), Nivå, Appens åtgärd, A-kod, B-kod eller Regel-kod.");
+			*error = QString::fromUtf8("Regelfilen saknar någon av kolumnerna Mått mm (1:15 000), Nivå, Appens åtgärd, A-kod, B-kod eller Regel-kod.");
 		return result;
 	}
 	
@@ -396,7 +396,7 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 		auto const level = normalized(fields[col_level]);
 		if (level == QLatin1String("krav"))
 			rule.level = DistanceRule::Required;
-		else if (level == QStringLiteral("tillåtet"))
+		else if (level == QString::fromUtf8("tillåtet"))
 			rule.level = DistanceRule::Permitted;
 		else
 			rule.level = DistanceRule::Recommended;
@@ -412,7 +412,7 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 			rule.action = DistanceRule::Warn;
 		
 		auto const when = col_when >= 0 ? normalized(fields[col_when]) : QString{};
-		if (when.startsWith(QStringLiteral("när")))
+		if (when.startsWith(QString::fromUtf8("när")))
 			rule.when = DistanceRule::OnLeave;
 		else if (when.contains(QLatin1String("slutgransk")))
 			rule.when = DistanceRule::AtReview;
@@ -446,7 +446,7 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 	}
 	
 	if (result.list.empty() && error)
-		*error = QStringLiteral("Regelfilen innehåller inga regler.");
+		*error = QString::fromUtf8("Regelfilen innehåller inga regler.");
 	return result;
 }
 
@@ -467,7 +467,7 @@ DistanceRules DistanceRules::fromSettings(QString* error)
 		}
 		else if (error)
 		{
-			*error = QStringLiteral("Regelfilen %1 kunde inte läsas.").arg(QFileInfo(path).fileName());
+			*error = QString::fromUtf8("Regelfilen %1 kunde inte läsas.").arg(QFileInfo(path).fileName());
 		}
 	}
 	return builtin();
@@ -694,16 +694,16 @@ QString DistanceChecker::describe(const std::vector<DistanceViolation>& violatio
 		switch (v.rule->kind)
 		{
 		case DistanceRule::NoTouch:
-			line = QStringLiteral("Rör %1 – får inte röra").arg(name);
+			line = QString::fromUtf8("Rör %1 – får inte röra").arg(name);
 			break;
 		case DistanceRule::CcMin:
-			line = QStringLiteral("För nära %1: %2 mm mitt–mitt – krav %3 mm").arg(name, mm(v.actual), mm(v.required));
+			line = QString::fromUtf8("För nära %1: %2 mm mitt–mitt – krav %3 mm").arg(name, mm(v.actual), mm(v.required));
 			break;
 		default:
 			if (v.actual < 0)
-				line = QStringLiteral("Överlappar %1 – krav %2 mm").arg(name, mm(v.required));
+				line = QString::fromUtf8("Överlappar %1 – krav %2 mm").arg(name, mm(v.required));
 			else
-				line = QStringLiteral("För nära %1: %2 mm – krav %3 mm").arg(name, mm(v.actual), mm(v.required));
+				line = QString::fromUtf8("För nära %1: %2 mm – krav %3 mm").arg(name, mm(v.actual), mm(v.required));
 		}
 		if (v.rule->action == DistanceRule::BreakLine)
 			line += QStringLiteral(" (bryt linjen)");
