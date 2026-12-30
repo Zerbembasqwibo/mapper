@@ -49,6 +49,7 @@
 #include "core/objects/object_mover.h"
 #include "core/objects/text_object.h"
 #include "core/symbols/symbol.h"
+#include "gui/main_window.h"
 #include "gui/modifier_key.h"
 #include "gui/map/map_editor.h"
 #include "gui/map/map_widget.h"
@@ -202,12 +203,34 @@ void EditPointTool::clickPress()
 		if (switch_dash_points &&
 		    !hover_object->isCurveHandle(hover_point))
 		{
-			// Switch point between dash / normal point
+			// Cycle through the OCAD point types: normal -> corner point -> dash point -> normal
 			createReplaceUndoStep(hover_object);
 			
 			auto hover_coord = hover_object->getCoordinate(hover_point);
-			hover_coord.setDashPoint(!hover_coord.isDashPoint());
+			auto flags = hover_coord.flags();
+			auto const is_corner = hover_coord.isDashPoint() && (flags & MapCoord::OcdCornerPoint) && !(flags & MapCoord::OcdDashPoint);
+			auto const is_dash = hover_coord.isDashPoint() && !is_corner;
+			flags &= ~MapCoord::Flags(MapCoord::DashPoint | MapCoord::OcdCornerPoint | MapCoord::OcdDashPoint);
+			flags |= MapCoord::OcdKnown;
+			QString type_name;
+			if (!hover_coord.isDashPoint())
+			{
+				flags |= MapCoord::DashPoint | MapCoord::OcdCornerPoint;
+				type_name = tr("Hörnpunkt");
+			}
+			else if (is_corner)
+			{
+				flags |= MapCoord::DashPoint | MapCoord::OcdDashPoint;
+				type_name = tr("Streckpunkt");
+			}
+			else
+			{
+				Q_UNUSED(is_dash)
+				type_name = tr("Vanlig punkt");
+			}
+			hover_coord.setFlags(flags);
 			hover_object->setCoordinate(hover_point, hover_coord);
+			mainWindow()->showStatusBarMessage(type_name, 4000);
 			hover_object->update();
 			updateDirtyRect();
 			waiting_for_mouse_release = true;
@@ -758,7 +781,7 @@ void EditPointTool::updateStatusText()
 						       arg(ModifierKey::control(), ModifierKey::space());
 				}
 				else if (switch_dash_points)
-					text = tr("<b>%1+Click</b> on point to switch between dash and normal point. ").arg(ModifierKey::space());
+					text = tr("<b>%1+Klick</b> på en punkt: växla vanlig punkt → hörnpunkt → streckpunkt. ").arg(ModifierKey::space());
 				else
 					text += QLatin1String("| ") + ::OpenOrienteering::MapEditorTool::tr("More: %1, %2").arg(ModifierKey::control(), ModifierKey::space());
 			}

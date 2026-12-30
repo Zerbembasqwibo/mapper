@@ -15,9 +15,12 @@ private slots:
 	void stonesOnTopOfEachOtherAreMoved();
 	void brokenGroundDotsAreMovedApart();
 	void depressionMustNotTouchContour();
+	void sameRulesForContourAndFormLine();
+	void patternDotsDoNotWarnAgainstOtherSymbols();
 	void shapeIsMeasuredNotCentre();
 	void zonesAroundObjects();
 	void enlargedMapScalesDistances();
 	void proposalInEditor();
+	void pointTypesWithSpaceClick();
 };
 #endif

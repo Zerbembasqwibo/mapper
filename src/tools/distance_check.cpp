@@ -53,30 +53,30 @@ namespace {
 
 /// The rules table, as exported from the spreadsheet "Avståndsregler ISOM 2017-2".
 const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens åtgärd;Kontrolleras;A-kod;B-kod;Regel-kod
-1;0,15;Krav;Flytta;Vid placering;punkt;punkt;gap
+1;0,15;Krav;Flytta;Vid placering;punkt+!113+!114+!208-212;punkt+!113+!114+!208-212;gap
 2;0,15;Rekommendation;Flytta;Vid placering;"204;205";"linje;206;301;302;307;501;520;521;522;523";gap
-3;0,15;Rekommendation;Flytta;Vid placering;punkt;"linje;206;301;302;307;501;520;521;522;523";gap
-4;;Tillåtet;Ingen;Vid placering;punkt+!brun;"101;102";allowed
+3;0,15;Rekommendation;Flytta;Vid placering;punkt+!113+!114+!208-212;"linje;206;301;302;307;501;520;521;522;523";gap
+4;;Tillåtet;Ingen;Vid placering;punkt+!brun;"101;102;103";allowed
 5;0,15;Rekommendation;Flytta;Vid placering;linje;linje+samma-färg;gap
 6;;Tillåtet;Ingen;Vid placering;"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";allowed
-7;;Tillåtet;Ingen;Vid placering;"101;102";"105;106;107";allowed
-8;;Tillåtet;Ingen;Vid placering;"101;102";104;allowed
+7;;Tillåtet;Ingen;Vid placering;"101;102;103";"105;106;107";allowed
+8;;Tillåtet;Ingen;Vid placering;"101;102;103";104;allowed
 9;;Tillåtet;Ingen;Vid placering;"511;513";"505;516";allowed
 10;0,15;Rekommendation;Flytta;Vid placering;linje;linje+annan-färg;gap
-11;;Rekommendation;Varna;Vid placering;"101;102";"201;202";overlap
-12;;Tillåtet;Ingen;Vid placering;"304;305;306;516";"101;102;304;305;306";allowed
+11;;Rekommendation;Varna;Vid placering;"101;102;103";"201;202";overlap
+12;;Tillåtet;Ingen;Vid placering;"304;305;306;516";"101;102;103;304;305;306";allowed
 13;;Tillåtet;Ingen;Vid placering;"201;202";"109;110";allowed
-14;0,15;Rekommendation;Flytta;Vid placering;"206;301;302;307;501;520;521;522;523";alla;gap
+14;0,15;Rekommendation;Flytta;Vid placering;"206;301;302;307;501;520;521;522;523";alla+!113+!114+!208-212;gap
 15;;Rekommendation;Varna;Vid placering;"113;114;208-212;308";"punkt;linje";interfere
 16;0,4;Rekommendation;Flytta;Vid placering;oframkomlig+!201+!206;oframkomlig+!201+!206;gap
 17;0,4;Krav;Varna;Vid placering;"515;518";-;opening
 18;0,25;Krav;Varna;Vid placering;linje;-;opening
-19;0;Krav;Flytta;Vid placering;"109;110";"101;102";notouch
+19;0;Krav;Flytta;Vid placering;"109;110";"101;102;103";notouch
 20;0;Krav;Flytta;Vid placering;111;brun;notouch
 21;0;Krav;Flytta;Vid placering;112;brun;notouch
 22;0;Krav;Flytta;Vid placering;115;brun;notouch
-23;;Krav;Bryt linje;Vid placering;108;"101;102";breakline
-24;;Tillåtet;Ingen;Vid placering;107;"101;102";allowed
+23;;Krav;Bryt linje;Vid placering;108;"101;102;103";breakline
+24;;Tillåtet;Ingen;Vid placering;107;"101;102;103";allowed
 25;0,25;Krav;Flytta;Vid placering;"113;114";samma;ccmin
 26;0,6;Krav;Varna;När symbolen lämnas;"113;114";samma;ccmax
 27;0,25;Krav;Flytta;Vid placering;201;oframkomlig;gap
@@ -562,7 +562,23 @@ std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symb
 			matching.push_back(&rule);
 	}
 	if (std::any_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->permits(); }))
+	{
 		matching.clear();
+		return matching;
+	}
+	
+	// "Must not touch" comes on top of the general gap, it doesn't replace it.
+	if (!matching.empty()
+	    && std::all_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->kind == DistanceRule::NoTouch; }))
+	{
+		for (auto const& rule : rules.rules())
+		{
+			if (rule.when == DistanceRule::AtPlacement && rule.kind == DistanceRule::Gap
+			    && !rule.permits() && rule.specificity < specificity
+			    && ruleMatches(rule, symbol, other_symbol))
+				matching.push_back(&rule);
+		}
+	}
 	return matching;
 }
 

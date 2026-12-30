@@ -14,6 +14,7 @@
 #include "core/symbols/point_symbol.h"
 #include "tools/distance_check.h"
 #include "tools/draw_point_tool.h"
+#include "tools/edit_point_tool.h"
 #include "core/map_part.h"
 #include "core/map_view.h"
 #include "undo/undo_manager.h"
@@ -41,6 +42,9 @@ struct TestMap
 	PointSymbol* depression;
 	LineSymbol* cliff;
 	LineSymbol* contour;
+	LineSymbol* form_line;
+	PointSymbol* knoll;
+	PointSymbol* stony_dot;
 	
 	explicit TestMap(unsigned scale = 15000)
 	{
@@ -55,6 +59,9 @@ struct TestMap
 		depression = point(111, brown, int(300 * f));
 		cliff = line(202, black, int(250 * f));
 		contour = line(101, brown, int(140 * f));
+		form_line = line(103, brown, int(140 * f));
+		knoll = point(109, brown, int(250 * f));
+		stony_dot = point(210, black, int(70 * f));
 	}
 	
 	PointSymbol* point(int number, MapColor* color, int radius)
@@ -221,6 +228,53 @@ void DistanceCheckTest::depressionMustNotTouchContour()
 	QVERIFY(std::abs(moved.y()) > 0.36);
 }
 
+void DistanceCheckTest::sameRulesForContourAndFormLine()
+{
+	for (int which = 0; which < 2; ++which)
+	{
+		TestMap t;
+		t.addLine(which == 0 ? t.contour : t.form_line, 0);
+		auto const rules = DistanceRules::builtin();
+		DistanceChecker const checker(t.map, rules);
+		// Knoll radius 0.25, half line width 0.07: a gap of 0.08 mm, not touching.
+		auto knoll = t.candidate(t.knoll, 0, 0.4);
+		auto const v = checker.check(*knoll, knoll->getCoordF());
+		QVERIFY2(v.size() == 1, which == 0 ? "contour" : "form line");
+		QVERIFY(v[0].asksToMove());
+		QCOMPARE(v[0].rule->number, 3);  // the general 0.15 mm applies besides "must not touch"
+		// Touching: the required rule.
+		auto touching = t.candidate(t.knoll, 0, 0.2);
+		auto const w = checker.check(*touching, touching->getCoordF());
+		QCOMPARE(int(w.size()), 1);
+		QCOMPARE(w[0].rule->number, 19);
+		// The zone is as wide as for any other line.
+		auto const zones = checker.zones(*knoll, knoll->getCoordF(), 3.0);
+		QCOMPARE(int(zones.size()), 1);
+		QVERIFY(zones[0].shape.contains(QPointF(0, 0.2)));
+		QVERIFY(!zones[0].shape.contains(QPointF(0, 0.25)));
+		// A stone may lie on both.
+		auto stone = t.candidate(t.stone, 0, 0);
+		QVERIFY(checker.check(*stone, stone->getCoordF()).empty());
+	}
+}
+
+void DistanceCheckTest::patternDotsDoNotWarnAgainstOtherSymbols()
+{
+	TestMap t;
+	t.addPoint(t.knoll, 0, 0);
+	t.addLine(t.cliff, 0.5);
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(t.map, rules);
+	auto dot = t.candidate(t.stony_dot, 0.27, 0);  // close to the knoll
+	QVERIFY(checker.check(*dot, dot->getCoordF()).empty());
+	auto near_line = t.candidate(t.stony_dot, 0, 0.4);
+	QVERIFY(checker.check(*near_line, near_line->getCoordF()).empty());
+	// And a knoll placed next to a stony ground dot.
+	t.addPoint(t.stony_dot, 2, 0);
+	auto knoll = t.candidate(t.knoll, 2.3, 0);
+	QVERIFY(checker.check(*knoll, knoll->getCoordF()).empty());
+}
+
 void DistanceCheckTest::shapeIsMeasuredNotCentre()
 {
 	TestMap t;
@@ -361,6 +415,64 @@ void DistanceCheckTest::proposalInEditor()
 	QApplication::processEvents();
 	added = part->getObject(2)->asPoint();
 	QVERIFY(std::abs(added->getCoordF().x() - 0.1) < 0.01);
+	
+	editor->setTool(nullptr);
+	window->deleteLater();
+	QApplication::processEvents();
+}
+
+void DistanceCheckTest::pointTypesWithSpaceClick()
+{
+	auto* t = new TestMap();
+	t->addLine(t->cliff, 0);
+	auto* map = t->owned.release();
+	auto* line = map->getCurrentPart()->getObject(0)->asPath();
+	
+	auto* window = new MainWindow();
+	auto* editor = new MapEditorController(MapEditorController::MapEditor, map);
+	window->setController(editor);
+	window->resize(900, 700);
+	window->show();
+	auto* map_widget = editor->getMainWidget();
+	map_widget->getMapView()->setZoom(4);
+	map_widget->getMapView()->setCenter(MapCoord(20.0, 0.0));
+	QApplication::processEvents();
+	
+	map->addObjectToSelection(line, true);
+	editor->setTool(new EditPointTool(editor, nullptr));
+	QApplication::processEvents();
+	
+	auto const end_point = map_widget->mapToViewport(MapCoordF(20, 0)).toPoint();
+	auto hover = [&]() {
+		QMouseEvent move(QEvent::MouseMove, end_point, map_widget->mapToGlobal(end_point), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+		QApplication::sendEvent(map_widget, &move);
+		QApplication::processEvents();
+	};
+	auto space_click = [&]() {
+		hover();
+		QTest::keyPress(map_widget, Qt::Key_Space);
+		QTest::mouseClick(map_widget, Qt::LeftButton, {}, end_point);
+		QTest::keyRelease(map_widget, Qt::Key_Space);
+		QApplication::processEvents();
+	};
+	auto const index = line->getCoordinateCount() - 1;
+	
+	space_click();
+	auto c = line->getCoordinate(index);
+	QVERIFY(c.isDashPoint());
+	QVERIFY(c.flags() & MapCoord::OcdCornerPoint);
+	QVERIFY(!(c.flags() & MapCoord::OcdDashPoint));
+	
+	space_click();
+	c = line->getCoordinate(index);
+	QVERIFY(c.isDashPoint());
+	QVERIFY(c.flags() & MapCoord::OcdDashPoint);
+	QVERIFY(!(c.flags() & MapCoord::OcdCornerPoint));
+	
+	space_click();
+	c = line->getCoordinate(index);
+	QVERIFY(!c.isDashPoint());
+	QVERIFY(!(c.flags() & (MapCoord::OcdDashPoint | MapCoord::OcdCornerPoint)));
 	
 	editor->setTool(nullptr);
 	window->deleteLater();
