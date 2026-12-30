@@ -76,9 +76,11 @@ protected:
 	
 	/**
 	 * Checks minimum distances (ISOM 2017-2) for a new point object,
-	 * moves it if allowed and needed, and tells the user.
+	 * finds a new position if allowed and needed, and tells the user.
+	 * 
+	 * Returns true if the point shall be moved to result.
 	 */
-	void checkDistances(PointObject& point, bool may_move);
+	bool checkDistances(const PointObject& point, bool may_move, MapCoordF& result);
 	
 	/**
 	 * Calculates the object's rotation for the given mouse position.

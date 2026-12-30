@@ -156,6 +156,23 @@ void DistanceCheckTest::stoneNearContourIsAllowed()
 	QVERIFY(checker.check(*stone, stone->getCoordF()).empty());
 }
 
+void DistanceCheckTest::stonesOnTopOfEachOtherAreMoved()
+{
+	TestMap t;
+	t.addPoint(t.stone, 0, 0);
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(t.map, rules);
+	auto stone = t.candidate(t.stone, 0.05, 0);
+	auto const v = checker.check(*stone, stone->getCoordF());
+	QCOMPARE(int(v.size()), 1);
+	QCOMPARE(v[0].rule->number, 1);
+	QVERIFY(v[0].asksToMove());
+	MapCoordF moved;
+	QVERIFY(checker.findPosition(*stone, stone->getCoordF(), 0.5, moved));
+	auto const gap = std::sqrt(moved.distanceSquaredTo(MapCoordF(0, 0))) - 0.4;
+	QVERIFY2(gap >= 0.15 - 0.0001, qPrintable(QString::number(gap)));
+}
+
 void DistanceCheckTest::brokenGroundDotsAreMovedApart()
 {
 	TestMap t;
@@ -204,5 +221,14 @@ void DistanceCheckTest::enlargedMapScalesDistances()
 	QCOMPARE(int(v.size()), 1);
 	QVERIFY(std::abs(v[0].actual - 0.075) < 0.01);  // reported in ISOM mm
 }
+
+/*
+ * We select a non-standard QPA because we don't need a real GUI window.
+ */
+#ifndef Q_OS_MACOS
+namespace  {
+	auto const Q_DECL_UNUSED qpa_selected = qputenv("QT_QPA_PLATFORM", "offscreen");  // clazy:exclude=non-pod-global-static
+}
+#endif
 
 QTEST_MAIN(DistanceCheckTest)

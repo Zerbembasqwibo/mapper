@@ -117,4 +117,13 @@ void OcdRoundtripTest::roundtrip()
 	}
 }
 
+/*
+ * We select a non-standard QPA because we don't need a real GUI window.
+ */
+#ifndef Q_OS_MACOS
+namespace  {
+	auto const Q_DECL_UNUSED qpa_selected = qputenv("QT_QPA_PLATFORM", "offscreen");  // clazy:exclude=non-pod-global-static
+}
+#endif
+
 QTEST_MAIN(OcdRoundtripTest)

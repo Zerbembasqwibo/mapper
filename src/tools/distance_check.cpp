@@ -47,8 +47,8 @@ namespace {
 
 /// The rules table, as exported from the spreadsheet "Avståndsregler ISOM 2017-2".
 const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens åtgärd;Kontrolleras;A-kod;B-kod;Regel-kod
-1;0,15;Rekommendation;Varna;Vid placering;punkt;punkt;gap
-2;0,15;Rekommendation;Varna;Vid placering;"204;205";"punkt;linje;206;301;302;307;501;520;521;522;523";gap
+1;0,15;Krav;Flytta;Vid placering;punkt;punkt;gap
+2;0,15;Rekommendation;Varna;Vid placering;"204;205";"linje;206;301;302;307;501;520;521;522;523";gap
 3;0,15;Rekommendation;Varna;Vid placering;punkt;"linje;206;301;302;307;501;520;521;522;523";gap
 4;;Tillåtet;Ingen;Vid placering;punkt+!brun;"101;102";allowed
 5;0,15;Rekommendation;Varna;Vid placering;linje;linje+samma-färg;gap

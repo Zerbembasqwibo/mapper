@@ -145,9 +145,11 @@ void DrawPointTool::createObject()
 	PointObject* point = preview_object->duplicate()->asPoint();
 	
 	// Distance check (ISOM 2017-2). Alt skips the check for one click.
+	MapCoordF new_position;
+	auto moved = false;
 	auto const mode = Settings::getInstance().getSetting(Settings::DistanceCheck_Mode).toInt();
 	if (mode != Settings::DistanceCheck_Off && !(active_modifiers & Qt::AltModifier))
-		checkDistances(*point, mode == Settings::DistanceCheck_Move);
+		moved = checkDistances(*point, mode == Settings::DistanceCheck_Move, new_position);
 	
 	int index = map()->addObject(point);
 	map()->clearObjectSelection(false);
@@ -157,14 +159,30 @@ void DrawPointTool::createObject()
 	auto undo_step = new DeleteObjectsUndoStep(map());
 	undo_step->addObject(index);
 	map()->push(undo_step);
+	
+	if (moved)
+	{
+		// The move is an undo step of its own:
+		// the first Ctrl+Z puts the point where the user clicked.
+		auto move_undo_step = new ReplaceObjectsUndoStep(map());
+		auto undo_duplicate = point->duplicate();
+		undo_duplicate->setMap(map());
+		move_undo_step->addObject(point, undo_duplicate);
+		map()->push(move_undo_step);
+		
+		point->setPosition(new_position);
+		point->update();
+		map()->setObjectsDirty();
+		map()->emitSelectionEdited();
+	}
 }
 
-void DrawPointTool::checkDistances(PointObject& point, bool may_move)
+bool DrawPointTool::checkDistances(const PointObject& point, bool may_move, MapCoordF& result)
 {
 	QString error;
 	auto const rules = DistanceRules::fromSettings(&error);
 	if (rules.isEmpty())
-		return;
+		return false;
 	DistanceChecker const checker(*map(), rules);
 	auto const position = point.getCoordF();
 	auto violations = checker.check(point, position);
@@ -172,10 +190,11 @@ void DrawPointTool::checkDistances(PointObject& point, bool may_move)
 	{
 		if (!error.isEmpty())
 			mainWindow()->showStatusBarMessage(error, 8000);
-		return;
+		return false;
 	}
 	
 	QString message;
+	auto moved = false;
 	auto const asks_to_move = std::any_of(violations.begin(), violations.end(), [](auto const& v) { return v.asksToMove(); });
 	if (may_move && asks_to_move)
 	{
@@ -183,15 +202,15 @@ void DrawPointTool::checkDistances(PointObject& point, bool may_move)
 		MapCoordF new_position;
 		if (checker.findPosition(point, position, max_move, new_position))
 		{
-			auto const moved = std::sqrt(position.distanceSquaredTo(new_position)) / checker.scaleFactor();
-			auto const metres = moved * 15.0;  // ISOM mm at 1:15 000
-			point.setPosition(new_position);
-			point.update();
+			auto const moved_mm = std::sqrt(position.distanceSquaredTo(new_position)) / checker.scaleFactor();
+			auto const metres = moved_mm * 15.0;  // ISOM mm at 1:15 000
+			result = new_position;
+			moved = true;
 			QLocale const locale(QLocale::Swedish, QLocale::Sweden);
 			message = tr("Flyttad %1 mm (%2 m) för att uppfylla minsta avstånd:")
-			          .arg(locale.toString(moved, 'f', 2), locale.toString(metres, 'f', 1))
+			          .arg(locale.toString(moved_mm, 'f', 2), locale.toString(metres, 'f', 1))
 			          + QLatin1Char('\n') + DistanceChecker::describe(violations)
-			          + QLatin1Char('\n') + tr("Ångra med Ctrl+Z. Håll Alt när du klickar för att lägga utan kontroll.");
+			          + QLatin1Char('\n') + tr("Ctrl+Z: lägg punkten där du klickade. Ctrl+Z igen: ta bort den. Håll Alt när du klickar för att hoppa över kontrollen.");
 			violations = checker.check(point, new_position);
 			if (!violations.empty())
 				message += QLatin1Char('\n') + tr("Kvar på nya platsen:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
@@ -211,6 +230,7 @@ void DrawPointTool::checkDistances(PointObject& point, bool may_move)
 	mainWindow()->showStatusBarMessage(QString(message).replace(QLatin1Char('\n'), QLatin1String(" | ")), 12000);
 	if (!editor->isInMobileMode() && cur_map_widget)
 		QToolTip::showText(cur_map_widget->mapToGlobal(cur_pos), message, cur_map_widget);
+	return moved;
 }
 
 void DrawPointTool::leaveEvent(QEvent* /*unused*/)

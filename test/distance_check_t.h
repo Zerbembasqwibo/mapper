@@ -12,6 +12,7 @@ private slots:
 	void csvWithTitleRowsAndCommas();
 	void stoneNearCliffWarns();
 	void stoneNearContourIsAllowed();
+	void stonesOnTopOfEachOtherAreMoved();
 	void brokenGroundDotsAreMovedApart();
 	void depressionMustNotTouchContour();
 	void enlargedMapScalesDistances();
