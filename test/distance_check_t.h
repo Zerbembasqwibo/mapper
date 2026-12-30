@@ -16,11 +16,13 @@ private slots:
 	void brokenGroundDotsAreMovedApart();
 	void depressionMustNotTouchContour();
 	void sameRulesForContourAndFormLine();
-	void patternDotsDoNotWarnAgainstOtherSymbols();
+	void patternDotsDoNotWarnAgainstOtherColours();
+	void notInsideAreas();
 	void shapeIsMeasuredNotCentre();
 	void zonesAroundObjects();
 	void enlargedMapScalesDistances();
 	void proposalInEditor();
 	void pointTypesWithSpaceClick();
+	void isomPairMatrix();
 };
 #endif

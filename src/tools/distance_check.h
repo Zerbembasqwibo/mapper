@@ -48,7 +48,7 @@ class Symbol;
  */
 struct DistanceRule
 {
-	enum Kind   { Gap, NoTouch, CcMin, CcMax, Count, Allowed, Other };
+	enum Kind   { Gap, NoTouch, NoOverlap, NotInside, CcMin, CcMax, Count, Allowed, Other };
 	enum Level  { Required, Recommended, Permitted };
 	enum Action { Move, BreakLine, Warn, NoAction };
 	enum When   { AtPlacement, OnLeave, AtReview };
@@ -185,6 +185,12 @@ public:
 	std::vector<Zone> zones(const PointObject& candidate, const MapCoordF& position, double radius) const;
 	
 	/**
+	 * A short text describing the requirement for a new symbol next to another
+	 * (for checking the rules, e.g. "krav 0,15 (1)", "tillåtet (4)"); empty if no rule.
+	 */
+	QString describePair(const Symbol* symbol, const Symbol* other) const;
+	
+	/**
 	 * A text for the user, in Swedish, describing the violations.
 	 */
 	static QString describe(const std::vector<DistanceViolation>& violations);
@@ -201,6 +207,8 @@ private:
 	
 	/// The gap between the candidate at position and the other object (map mm), exact up to limit.
 	double gapTo(const Footprint& own, const MapCoordF& position, const Object& other, double limit) const;
+	/// True if any part of the new symbol lies inside the area object.
+	bool isInside(const Footprint& own, const MapCoordF& position, const Object& other) const;
 	
 	const Map& map;
 	const DistanceRules& rules;

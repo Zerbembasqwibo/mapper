@@ -24,6 +24,7 @@
 #include <limits>
 
 #include <QtGlobal>
+#include <QColor>
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
@@ -53,9 +54,9 @@ namespace {
 
 /// The rules table, as exported from the spreadsheet "Avståndsregler ISOM 2017-2".
 const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens åtgärd;Kontrolleras;A-kod;B-kod;Regel-kod
-1;0,15;Krav;Flytta;Vid placering;punkt+!113+!114+!208-212;punkt+!113+!114+!208-212;gap
-2;0,15;Rekommendation;Flytta;Vid placering;"204;205";"linje;206;301;302;307;501;520;521;522;523";gap
-3;0,15;Rekommendation;Flytta;Vid placering;punkt+!113+!114+!208-212;"linje;206;301;302;307;501;520;521;522;523";gap
+1;0,15;Krav;Flytta;Vid placering;punkt;punkt+samma-färg;gap
+2;0,15;Rekommendation;Flytta;Vid placering;"204;205";"linje+samma-färg;yta+206+samma-färg;yta+301+samma-färg;yta+302+samma-färg;yta+307+samma-färg;yta+501+samma-färg;yta+520+samma-färg;yta+521+samma-färg;yta+522+samma-färg;yta+523+samma-färg";gap
+3;0,15;Rekommendation;Flytta;Vid placering;punkt;"linje+samma-färg;yta+206+samma-färg;yta+301+samma-färg;yta+302+samma-färg;yta+307+samma-färg;yta+501+samma-färg;yta+520+samma-färg;yta+521+samma-färg;yta+522+samma-färg;yta+523+samma-färg";gap
 4;;Tillåtet;Ingen;Vid placering;punkt+!brun;"101;102;103";allowed
 5;0,15;Rekommendation;Flytta;Vid placering;linje;linje+samma-färg;gap
 6;;Tillåtet;Ingen;Vid placering;"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";allowed
@@ -66,30 +67,37 @@ const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens 
 11;;Rekommendation;Varna;Vid placering;"101;102;103";"201;202";overlap
 12;;Tillåtet;Ingen;Vid placering;"304;305;306;516";"101;102;103;304;305;306";allowed
 13;;Tillåtet;Ingen;Vid placering;"201;202";"109;110";allowed
-14;0,15;Rekommendation;Flytta;Vid placering;"206;301;302;307;501;520;521;522;523";alla+!113+!114+!208-212;gap
+14;0,15;Rekommendation;Flytta;Vid placering;"yta+206;yta+301;yta+302;yta+307;yta+501;yta+520;yta+521;yta+522;yta+523";alla+samma-färg+!113+!114+!208-212;gap
 15;;Rekommendation;Varna;Vid placering;"113;114;208-212;308";"punkt;linje";interfere
 16;0,4;Rekommendation;Flytta;Vid placering;oframkomlig+!201+!206;oframkomlig+!201+!206;gap
 17;0,4;Krav;Varna;Vid placering;"515;518";-;opening
 18;0,25;Krav;Varna;Vid placering;linje;-;opening
 19;0;Krav;Flytta;Vid placering;"109;110";"101;102;103";notouch
-20;0;Krav;Flytta;Vid placering;111;brun;notouch
-21;0;Krav;Flytta;Vid placering;112;brun;notouch
-22;0;Krav;Flytta;Vid placering;115;brun;notouch
+20;0;Krav;Flytta;Vid placering;111;brun+!113+!114;notouch
+21;0;Krav;Flytta;Vid placering;112;brun+!113+!114;notouch
+22;0;Krav;Flytta;Vid placering;115;brun+!113+!114;notouch
 23;;Krav;Bryt linje;Vid placering;108;"101;102;103";breakline
 24;;Tillåtet;Ingen;Vid placering;107;"101;102;103";allowed
-25;0,25;Krav;Flytta;Vid placering;"113;114";samma;ccmin
-26;0,6;Krav;Varna;När symbolen lämnas;"113;114";samma;ccmax
+25;0,25;Krav;Flytta;Vid placering;"punkt+113;punkt+114";samma;ccmin
+26;0,6;Krav;Varna;När symbolen lämnas;"punkt+113;punkt+114";samma;ccmax
 27;0,25;Krav;Flytta;Vid placering;201;oframkomlig;gap
 28;0,15;Krav;Flytta;Vid placering;202;202;gap
 29;0,15;Krav;Flytta;Vid placering;206;oframkomlig;gap
-30;0,15;Rekommendation;Flytta;Vid placering;"208;209";samma;gap
-31;1,2;Krav;Varna;När symbolen lämnas;"208;209";samma;ccmax
-32;0,25;Krav;Flytta;Vid placering;210-212;samma;ccmin
-33;0,6;Krav;Varna;När symbolen lämnas;210-212;samma;ccmax
+30;0,15;Krav;Flytta;Vid placering;"punkt+208;punkt+209";samma;gap
+31;1,2;Krav;Varna;När symbolen lämnas;"punkt+208;punkt+209";samma;ccmax
+32;0,25;Krav;Flytta;Vid placering;punkt+210-212;samma;ccmin
+33;0,6;Krav;Varna;När symbolen lämnas;punkt+210-212;samma;ccmax
 34;0,4;Krav;Varna;Vid placering;521;-;width
-35;;Krav;Varna;När symbolen lämnas;"113;114";samma;count=3
-36;;Krav;Varna;När symbolen lämnas;210-212;samma;count=3
-37;;Rekommendation;Varna;När symbolen lämnas;"208;209";samma;count=2
+35;;Krav;Varna;När symbolen lämnas;"punkt+113;punkt+114";samma;count=3
+36;;Krav;Varna;När symbolen lämnas;punkt+210-212;samma;count=3
+37;;Rekommendation;Varna;När symbolen lämnas;"punkt+208;punkt+209";samma;count=2
+38;;Rekommendation;Flytta;Vid placering;punkt;punkt+annan-färg;nooverlap
+39;;Tillåtet;Ingen;Vid placering;"punkt+101;punkt+103";"101;102;103";allowed
+40;;Tillåtet;Ingen;Vid placering;512;"301;302;304;305;306;309;502;503;504;505;506;507;508;509;510";allowed
+41;;Tillåtet;Ingen;Vid placering;519;"513;514;515;516;517;518;533;534";allowed
+42;;Krav;Flytta;Vid placering;punkt;"yta+206;yta+301;yta+307;yta+521";notinside
+43;;Krav;Varna;Vid placering;punkt+brun+!113+!114;"yta+113;yta+114";notinside
+44;;Krav;Varna;Vid placering;punkt+svart+!208-212;yta+208-212;notinside
 )CSV";
 
 
@@ -100,9 +108,33 @@ int isomNumber(const Symbol* symbol)
 	return symbol ? symbol->getNumberComponent(0) : -1;
 }
 
-/// The colour group of an ISOM symbol: 1 brown, 2 black, 3 blue, 4 green, 5 black.
+/// The colour group of a symbol, from the colour it is drawn in:
+/// brun, svart, blå, grön, gul, lila. Falls back to the ISOM number.
 QString colourGroup(const Symbol* symbol)
 {
+	if (symbol)
+	{
+		if (auto const* map_color = symbol->guessDominantColor())
+		{
+			QColor const& color = *map_color;
+			auto const hue = color.hsvHueF() * 360;
+			auto const saturation = color.hsvSaturationF();
+			auto const value = color.valueF();
+			if (value < 0.35 || saturation < 0.15 || hue < 0)
+				return QStringLiteral("svart");
+			if (hue < 10 || hue >= 345)
+				return QStringLiteral("lila");  // red and magenta
+			if (hue < 33)
+				return QStringLiteral("brun");
+			if (hue < 66)
+				return QString::fromUtf8("gul");
+			if (hue < 170)
+				return QString::fromUtf8("grön");
+			if (hue < 260)
+				return QString::fromUtf8("blå");
+			return QStringLiteral("lila");
+		}
+	}
 	switch (isomNumber(symbol) / 100)
 	{
 	case 1:  return QStringLiteral("brun");
@@ -124,6 +156,13 @@ bool isImpassable(const Symbol* symbol)
 	default:
 		return false;
 	}
+}
+
+/// Course symbols, north lines, registration marks and the like are not checked.
+bool isChecked(const Symbol* symbol)
+{
+	auto const number = isomNumber(symbol);
+	return !(number == 601 || number == 602 || (number >= 700 && number < 800) || number >= 900);
 }
 
 bool isPointSymbol(const Symbol* symbol)
@@ -222,8 +261,8 @@ bool atomMatches(QString atom, const Symbol* symbol, const Symbol* other, const 
 		return !colourGroup(symbol).isEmpty() && colourGroup(symbol) == colourGroup(other);
 	if (atom == QString::fromUtf8("annan-färg"))
 		return colourGroup(symbol) != colourGroup(other);
-	if (atom == QLatin1String("brun") || atom == QLatin1String("svart")
-	    || atom == QString::fromUtf8("blå") || atom == QString::fromUtf8("grön"))
+	if (atom == QLatin1String("brun") || atom == QLatin1String("svart") || atom == QLatin1String("lila")
+	    || atom == QLatin1String("gul") || atom == QString::fromUtf8("blå") || atom == QString::fromUtf8("grön"))
 		return colourGroup(symbol) == atom;
 	return false;  // "-" and unknown words never match
 }
@@ -430,6 +469,10 @@ DistanceRules DistanceRules::fromCsv(const QString& text, QString* error)
 			rule.kind = DistanceRule::Gap;
 		else if (kind == QLatin1String("notouch"))
 			rule.kind = DistanceRule::NoTouch;
+		else if (kind == QLatin1String("nooverlap"))
+			rule.kind = DistanceRule::NoOverlap;
+		else if (kind == QLatin1String("notinside"))
+			rule.kind = DistanceRule::NotInside;
 		else if (kind == QLatin1String("ccmin"))
 			rule.kind = DistanceRule::CcMin;
 		else if (kind == QLatin1String("ccmax"))
@@ -523,7 +566,7 @@ std::vector<const Object*> DistanceChecker::objectsNear(const MapCoordF& positio
 	{
 		auto const* object = part->getObject(i);
 		auto const* symbol = object->getSymbol();
-		if (!symbol || symbol->isHidden() || symbol->getType() == Symbol::Text)
+		if (!symbol || symbol->isHidden() || symbol->getType() == Symbol::Text || !isChecked(symbol))
 			continue;
 		if (object->getType() != Object::Point && object->getType() != Object::Path)
 			continue;
@@ -541,6 +584,8 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 
 std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symbol, const Symbol* other_symbol) const
 {
+	if (!isChecked(symbol) || !isChecked(other_symbol))
+		return {};
 	// The rules for this pair: only the most specific ones count.
 	std::vector<const DistanceRule*> matching;
 	auto specificity = -1;
@@ -549,7 +594,8 @@ std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symb
 		if (rule.when != DistanceRule::AtPlacement)
 			continue;
 		if (!rule.permits()
-		    && rule.kind != DistanceRule::Gap && rule.kind != DistanceRule::NoTouch && rule.kind != DistanceRule::CcMin)
+		    && rule.kind != DistanceRule::Gap && rule.kind != DistanceRule::NoTouch
+		    && rule.kind != DistanceRule::NoOverlap && rule.kind != DistanceRule::CcMin)
 			continue;
 		if (!ruleMatches(rule, symbol, other_symbol))
 			continue;
@@ -561,9 +607,26 @@ std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symb
 		if (rule.specificity == specificity)
 			matching.push_back(&rule);
 	}
-	if (std::any_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->permits(); }))
-	{
+	auto const permitted = std::any_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->permits(); });
+	if (permitted)
 		matching.clear();
+	
+	// "Not inside" (an impassable area, a pattern area of the same colour)
+	// is checked on its own, beside the distance rules,
+	// unless a rule permits the pair (a bridge over water).
+	auto const add_not_inside = [&]() {
+		if (permitted)
+			return;
+		for (auto const& rule : rules.rules())
+		{
+			if (rule.when == DistanceRule::AtPlacement && rule.kind == DistanceRule::NotInside
+			    && ruleMatches(rule, symbol, other_symbol))
+				matching.push_back(&rule);
+		}
+	};
+	if (matching.empty())
+	{
+		add_not_inside();
 		return matching;
 	}
 	
@@ -579,6 +642,7 @@ std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symb
 				matching.push_back(&rule);
 		}
 	}
+	add_not_inside();
 	return matching;
 }
 
@@ -705,8 +769,8 @@ double DistanceChecker::gapTo(const Footprint& own, const MapCoordF& position, c
 	{
 		auto const* path = other.asPath();
 		auto const half_width = halfLineWidth(other_symbol);
-		if (isAreaSymbol(other_symbol) && path->isPointInsideArea(position))
-			return -0.01;
+		// Inside an area, only the distance to the outline counts here.
+		// Being inside is the business of the "not inside" rules.
 		auto const centre = std::sqrt(path->findClosestPointTo(position).distance_squared);
 		auto const rough = centre - own.radius - half_width;
 		if (rough > limit)
@@ -720,6 +784,18 @@ double DistanceChecker::gapTo(const Footprint& own, const MapCoordF& position, c
 		return best - half_width;
 	}
 	return std::numeric_limits<double>::max();
+}
+
+bool DistanceChecker::isInside(const Footprint& own, const MapCoordF& position, const Object& other) const
+{
+	if (other.getType() != Object::Path || !isAreaSymbol(other.getSymbol()))
+		return false;
+	auto const* path = other.asPath();
+	if (path->isPointInsideArea(position))
+		return true;
+	return std::any_of(own.boundary.begin(), own.boundary.end(), [&](const QPointF& p) {
+		return path->isPointInsideArea(MapCoordF(position.x() + p.x(), position.y() + p.y()));
+	});
 }
 
 std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& candidate, const MapCoordF& position, double radius) const
@@ -739,6 +815,7 @@ std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& can
 		auto widen = 0.0;
 		auto has_zone = false;
 		auto centre_distance = 0.0;
+		auto fill_area = false;
 		for (auto const* rule : matching)
 		{
 			auto const required = (rule->has_mm ? rule->mm : 0) * factor;
@@ -751,6 +828,12 @@ std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& can
 			case DistanceRule::NoTouch:
 				widen = std::max(widen, 0.03 * factor);  // make it visible
 				has_zone = true;
+				break;
+			case DistanceRule::NoOverlap:
+				has_zone = true;  // the other symbol's own shape
+				break;
+			case DistanceRule::NotInside:
+				fill_area = true;
 				break;
 			case DistanceRule::CcMin:
 				if (other->getType() == Object::Point)
@@ -798,6 +881,26 @@ std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& can
 			stroker.setCapStyle(Qt::RoundCap);
 			stroker.setJoinStyle(Qt::RoundJoin);
 			shape.addPath(stroker.createStroke(line));
+		}
+		if (fill_area && other->getType() == Object::Path)
+		{
+			// The area itself: the new symbol must not lie inside it.
+			QPainterPath area;
+			for (auto const& part : other->asPath()->parts())
+			{
+				auto first = true;
+				for (auto const& pc : part.path_coords)
+				{
+					if (first)
+						area.moveTo(pc.pos);
+					else
+						area.lineTo(pc.pos);
+					first = false;
+				}
+				area.closeSubpath();
+			}
+			area.setFillRule(Qt::OddEvenFill);
+			shape.addPath(area);
 		}
 		if (centre_distance > 0)
 		{
@@ -855,6 +958,14 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 			case DistanceRule::NoTouch:
 				actual = gap;
 				broken = gap <= 0.0001;
+				break;
+			case DistanceRule::NoOverlap:
+				actual = gap;
+				broken = gap < 0;
+				break;
+			case DistanceRule::NotInside:
+				actual = -0.01;
+				broken = isInside(own, position, *other);
 				break;
 			case DistanceRule::CcMin:
 				actual = centre_distance;
@@ -930,6 +1041,50 @@ bool DistanceChecker::findPosition(const PointObject& candidate, const MapCoordF
 	return false;
 }
 
+QString DistanceChecker::describePair(const Symbol* symbol, const Symbol* other) const
+{
+	auto const matching = activeRules(symbol, other);
+	if (matching.empty())
+	{
+		// Permitted, or no rule at all?
+		for (auto const& rule : rules.rules())
+		{
+			if (rule.when == DistanceRule::AtPlacement && rule.permits() && ruleMatches(rule, symbol, other))
+				return QString::fromUtf8("tillåtet (%1)").arg(rule.number);
+		}
+		return {};
+	}
+	QStringList parts;
+	for (auto const* rule : matching)
+	{
+		QString text;
+		auto const level = rule->level == DistanceRule::Required ? QStringLiteral("krav") : QStringLiteral("rek");
+		QLocale const locale(QLocale::Swedish, QLocale::Sweden);
+		switch (rule->kind)
+		{
+		case DistanceRule::Gap:
+			text = QStringLiteral("%1 %2").arg(level, locale.toString(rule->mm, 'f', 2));
+			break;
+		case DistanceRule::NoTouch:
+			text = QString::fromUtf8("%1 rör ej").arg(level);
+			break;
+		case DistanceRule::NoOverlap:
+			text = QString::fromUtf8("%1 ej överlapp").arg(level);
+			break;
+		case DistanceRule::NotInside:
+			text = QStringLiteral("%1 ej inne i").arg(level);
+			break;
+		case DistanceRule::CcMin:
+			text = QStringLiteral("%1 mitt %2").arg(level, locale.toString(rule->mm, 'f', 2));
+			break;
+		default:
+			continue;
+		}
+		parts.append(text + QStringLiteral(" (%1)").arg(rule->number));
+	}
+	return parts.join(QStringLiteral(" + "));
+}
+
 QString DistanceChecker::describe(const std::vector<DistanceViolation>& violations)
 {
 	QStringList lines;
@@ -949,6 +1104,15 @@ QString DistanceChecker::describe(const std::vector<DistanceViolation>& violatio
 			break;
 		case DistanceRule::CcMin:
 			line = QString::fromUtf8("För nära %1: %2 mm mitt–mitt – krav %3 mm").arg(name, mm(v.actual), mm(v.required));
+			break;
+		case DistanceRule::NoOverlap:
+			line = QString::fromUtf8("Överlappar %1 – får ta i men inte överlappa").arg(name);
+			break;
+		case DistanceRule::NotInside:
+			if (v.rule->action == DistanceRule::Move)
+				line = QString::fromUtf8("Ligger inne i %1 – flytta ut").arg(name);
+			else
+				line = QString::fromUtf8("Ligger inne i %1 – klipp ett hål i ytan").arg(name);
 			break;
 		default:
 			if (v.actual < 0)

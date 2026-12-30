@@ -10,6 +10,7 @@
 #include "core/map_color.h"
 #include "core/map_coord.h"
 #include "core/objects/object.h"
+#include "core/symbols/area_symbol.h"
 #include "core/symbols/line_symbol.h"
 #include "core/symbols/point_symbol.h"
 #include "tools/distance_check.h"
@@ -26,6 +27,10 @@
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTextStream>
 
 using namespace OpenOrienteering;
 
@@ -50,7 +55,11 @@ struct TestMap
 	{
 		map.setScaleDenominator(scale);
 		black = new MapColor(QStringLiteral("Black"), 0);
+		black->setCmyk(MapColorCmyk(0.0f, 0.0f, 0.0f, 1.0f));
+		black->setRgbFromCmyk();
 		brown = new MapColor(QStringLiteral("Brown"), 1);
+		brown->setCmyk(MapColorCmyk(0.0f, 0.56f, 1.0f, 0.18f));
+		brown->setRgbFromCmyk();
 		map.addColor(black, 0);
 		map.addColor(brown, 1);
 		auto const f = scale < 15000 ? 15000.0 / scale : 1.0;
@@ -99,6 +108,24 @@ struct TestMap
 		o->update();
 	}
 	
+	AreaSymbol* area(int number, MapColor* color)
+	{
+		auto* s = new AreaSymbol();
+		s->setNumberComponent(0, number);
+		s->setColor(color);
+		map.addSymbol(s, map.getNumSymbols());
+		return s;
+	}
+	
+	/// A square area from (x0,y0) to (x1,y1).
+	void addArea(const Symbol* symbol, double x0, double y0, double x1, double y1)
+	{
+		auto* o = new PathObject(symbol, MapCoordVector{ MapCoord(x0, y0), MapCoord(x1, y0), MapCoord(x1, y1), MapCoord(x0, y1), MapCoord(x0, y0) });
+		o->parts().front().setClosed(true);
+		map.addObject(o);
+		o->update();
+	}
+	
 	std::unique_ptr<PointObject> candidate(const Symbol* symbol, double x, double y)
 	{
 		auto o = std::make_unique<PointObject>(symbol);
@@ -121,7 +148,7 @@ void DistanceCheckTest::initTestCase()
 void DistanceCheckTest::builtinRules()
 {
 	auto const rules = DistanceRules::builtin();
-	QCOMPARE(int(rules.rules().size()), 37);
+	QCOMPARE(int(rules.rules().size()), 44);
 	auto const& r2 = rules.rules()[1];
 	QCOMPARE(r2.number, 2);
 	QCOMPARE(r2.selector_a, QStringLiteral("204;205"));
@@ -258,21 +285,79 @@ void DistanceCheckTest::sameRulesForContourAndFormLine()
 	}
 }
 
-void DistanceCheckTest::patternDotsDoNotWarnAgainstOtherSymbols()
+void DistanceCheckTest::patternDotsDoNotWarnAgainstOtherColours()
 {
 	TestMap t;
 	t.addPoint(t.knoll, 0, 0);
 	t.addLine(t.cliff, 0.5);
 	auto const rules = DistanceRules::builtin();
 	DistanceChecker const checker(t.map, rules);
-	auto dot = t.candidate(t.stony_dot, 0.27, 0);  // close to the knoll
-	QVERIFY(checker.check(*dot, dot->getCoordF()).empty());
+	// Other colours may touch but not overlap (rule 38).
+	auto dot = t.candidate(t.stony_dot, 0.27, 0);  // overlaps the knoll
+	auto const o = checker.check(*dot, dot->getCoordF());
+	QCOMPARE(int(o.size()), 1);
+	QCOMPARE(o[0].rule->number, 38);
+	QCOMPARE(o[0].rule->level, DistanceRule::Recommended);
+	auto touching = t.candidate(t.stony_dot, 0.33, 0);  // right next to the knoll
+	QVERIFY(checker.check(*touching, touching->getCoordF()).empty());
+	// Same colour (black dot, black cliff): 0.15 mm is recommended.
 	auto near_line = t.candidate(t.stony_dot, 0, 0.4);
-	QVERIFY(checker.check(*near_line, near_line->getCoordF()).empty());
+	auto const v = checker.check(*near_line, near_line->getCoordF());
+	QCOMPARE(int(v.size()), 1);
+	QCOMPARE(v[0].rule->number, 3);
+	// Other colour (black dot, brown contour): no requirement.
+	t.addLine(t.contour, 3);
+	auto near_contour = t.candidate(t.stony_dot, 0, 3.1);
+	QVERIFY(checker.check(*near_contour, near_contour->getCoordF()).empty());
 	// And a knoll placed next to a stony ground dot.
 	t.addPoint(t.stony_dot, 2, 0);
-	auto knoll = t.candidate(t.knoll, 2.3, 0);
+	auto knoll = t.candidate(t.knoll, 2.33, 0);
 	QVERIFY(checker.check(*knoll, knoll->getCoordF()).empty());
+}
+
+void DistanceCheckTest::notInsideAreas()
+{
+	TestMap t;
+	auto* blue = new MapColor(QStringLiteral("Blue"), 2);
+	blue->setCmyk(MapColorCmyk(1.0f, 0.0f, 0.0f, 0.0f));
+	blue->setRgbFromCmyk();
+	t.map.addColor(blue, 2);
+	auto* lake = t.area(301, blue);
+	auto* small_knolls = t.area(113, t.brown);
+	t.addArea(lake, 0, 0, 4, 4);
+	t.addArea(small_knolls, 10, 0, 14, 4);
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(t.map, rules);
+	
+	// A stone in a lake: requirement, move it out.
+	auto stone = t.candidate(t.stone, 2, 2);
+	auto const v = checker.check(*stone, stone->getCoordF());
+	QCOMPARE(int(v.size()), 1);
+	QCOMPARE(v[0].rule->number, 42);
+	QVERIFY(v[0].asksToMove());
+	MapCoordF moved;
+	QVERIFY(!checker.findPosition(*stone, stone->getCoordF(), 0.5, moved));  // too deep inside
+	auto shore = t.candidate(t.stone, 0.1, 2);
+	QVERIFY(checker.findPosition(*shore, shore->getCoordF(), 0.5, moved));
+	QVERIFY(moved.x() < 0);
+	// Right next to the lake: other colours may touch.
+	auto beside = t.candidate(t.stone, -0.21, 2);
+	QVERIFY(checker.check(*beside, beside->getCoordF()).empty());
+	
+	// A knoll inside small knolls: cut a hole, warn only.
+	auto knoll = t.candidate(t.knoll, 12, 2);
+	auto const w = checker.check(*knoll, knoll->getCoordF());
+	QCOMPARE(int(w.size()), 1);
+	QCOMPARE(w[0].rule->number, 43);
+	QVERIFY(!w[0].asksToMove());
+	// A black stone inside small knolls is fine.
+	auto black_stone = t.candidate(t.stone, 12, 2);
+	QVERIFY(checker.check(*black_stone, black_stone->getCoordF()).empty());
+	// The zone is the area itself.
+	auto const zones = checker.zones(*knoll, knoll->getCoordF(), 3.0);
+	QCOMPARE(int(zones.size()), 1);
+	QVERIFY(zones[0].shape.contains(QPointF(11, 1)));
+	QVERIFY(!zones[0].shape.contains(QPointF(9, 1)));
 }
 
 void DistanceCheckTest::shapeIsMeasuredNotCentre()
@@ -477,6 +562,138 @@ void DistanceCheckTest::pointTypesWithSpaceClick()
 	editor->setTool(nullptr);
 	window->deleteLater();
 	QApplication::processEvents();
+}
+
+void DistanceCheckTest::isomPairMatrix()
+{
+	Map map;
+	auto const path = QDir(QFileInfo(QString::fromUtf8(__FILE__)).absolutePath()).absoluteFilePath(QStringLiteral("../symbol sets/src/ISOM 2017-2_15000.xmap"));
+	QVERIFY(map.loadFrom(path));
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(map, rules);
+	
+	auto find = [&map](const char* code) -> const Symbol* {
+		for (int i = 0; i < map.getNumSymbols(); ++i)
+		{
+			if (map.getSymbol(i)->getNumberAsString() == QString::fromLatin1(code))
+				return map.getSymbol(i);
+		}
+		return nullptr;
+	};
+	auto pair = [&](const char* a, const char* b) {
+		auto const* sa = find(a);
+		auto const* sb = find(b);
+		if (!sa || !sb)
+			return QStringLiteral("saknas");
+		return checker.describePair(sa, sb);
+	};
+	
+	// The whole table, compared with the approved one (test/data/distance_check_isom_matrix.tsv).
+	QString table;
+	{
+		QTextStream stream(&table);
+		for (int i = 0; i < map.getNumSymbols(); ++i)
+		{
+			auto const* a = map.getSymbol(i);
+			if (a->getType() != Symbol::Point)
+				continue;
+			for (int j = 0; j < map.getNumSymbols(); ++j)
+			{
+				auto const* b = map.getSymbol(j);
+				if (b->getType() == Symbol::Text)
+					continue;
+				stream << a->getNumberAsString() << '\t' << a->getPlainTextName() << '\t'
+				       << b->getNumberAsString() << '\t' << b->getPlainTextName() << '\t'
+				       << checker.describePair(a, b) << '\n';
+			}
+		}
+	}
+	QFile approved(QDir(QFileInfo(QString::fromUtf8(__FILE__)).absolutePath()).absoluteFilePath(QStringLiteral("data/distance_check_isom_matrix.tsv")));
+	QVERIFY(approved.open(QIODevice::ReadOnly));
+	auto const expected_lines = QString::fromUtf8(approved.readAll()).split(QLatin1Char('\n'));
+	auto const actual_lines = table.split(QLatin1Char('\n'));
+	int differences = 0;
+	for (int i = 0; i < std::max(expected_lines.size(), actual_lines.size()); ++i)
+	{
+		auto const e = i < expected_lines.size() ? expected_lines[i] : QString();
+		auto const a = i < actual_lines.size() ? actual_lines[i] : QString();
+		if (e != a && ++differences <= 20)
+			qWarning("Ändrat symbolpar:\n  var: %s\n  nu:  %s", qPrintable(e), qPrintable(a));
+	}
+	// Write the whole table for review.
+	auto const out = qEnvironmentVariable("DISTANCE_CHECK_MATRIX");
+	if (!out.isEmpty())
+	{
+		QFile file(out);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QTextStream stream(&file);
+		stream.setCodec("UTF-8");
+		for (int i = 0; i < map.getNumSymbols(); ++i)
+		{
+			auto const* a = map.getSymbol(i);
+			if (a->getType() != Symbol::Point)
+				continue;
+			for (int j = 0; j < map.getNumSymbols(); ++j)
+			{
+				auto const* b = map.getSymbol(j);
+				if (b->getType() == Symbol::Text)
+					continue;
+				stream << a->getNumberAsString() << '\t' << a->getPlainTextName() << '\t'
+				       << b->getNumberAsString() << '\t' << b->getPlainTextName() << '\t'
+				       << checker.describePair(a, b) << '\n';
+			}
+		}
+	}
+	
+	QCOMPARE(differences, 0);
+	
+	auto const s = [](const char* text) { return QString::fromUtf8(text); };
+	// Stones and other black points
+	QCOMPARE(pair("204", "204"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("204", "205"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("204", "101"), s("tillåtet (4)"));
+	QCOMPARE(pair("204", "103"), s("tillåtet (4)"));
+	QCOMPARE(pair("204", "505"), s("rek 0,15 (2)"));
+	QCOMPARE(pair("204", "202"), s("rek 0,15 (2)"));
+	QCOMPARE(pair("204", "208.1"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("208.1", "204"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("204", "210.1"), s("krav 0,15 (1)"));
+	// Brown points
+	QCOMPARE(pair("109", "101"), pair("109", "103"));
+	QCOMPARE(pair("109", "101"), s("krav rör ej (19) + rek 0,15 (3)"));
+	QCOMPARE(pair("112", "101"), pair("112", "103"));
+	QCOMPARE(pair("109", "109"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("109", "113.1"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("113.1", "109"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("113.1", "113.1"), s("krav mitt 0,25 (25)"));
+	// Different colours
+	QCOMPARE(pair("210.1", "109"), s("rek ej överlapp (38)"));
+	QCOMPARE(pair("109", "210.1"), s("rek ej överlapp (38)"));
+	QCOMPARE(pair("113.1", "204"), s("rek ej överlapp (38)"));
+	// Exceptions
+	QCOMPARE(pair("101.1", "101"), s("tillåtet (39)"));
+	QCOMPARE(pair("103.1", "103"), s("tillåtet (39)"));
+	QCOMPARE(pair("512.2", "305"), s("tillåtet (40)"));
+	QCOMPARE(pair("519", "516"), s("tillåtet (41)"));
+	QCOMPARE(pair("703", "204"), QString());
+	// Area patterns as areas: no requirement for points inside or next to them
+	QCOMPARE(pair("109", "113"), s("krav ej inne i (43)"));
+	QCOMPARE(pair("113.1", "113"), QString());
+	QCOMPARE(pair("204", "208"), s("krav ej inne i (44)"));
+	QCOMPARE(pair("208.1", "208"), QString());
+	QCOMPARE(pair("210.1", "210"), QString());
+	QCOMPARE(pair("204", "210"), s("krav ej inne i (44)"));
+	// A stone in a lake, a bridge over it.
+	QCOMPARE(pair("204", "301"), s("krav ej inne i (42)"));
+	QCOMPARE(pair("512.1", "301"), s("tillåtet (40)"));
+	// Other colours: a stone may lie in a stream, a knoll on a path.
+	QCOMPARE(pair("204", "305"), QString());
+	QCOMPARE(pair("109", "505"), QString());
+	QCOMPARE(pair("111", "113"), s("krav ej inne i (43)"));
+	QCOMPARE(pair("112", "114"), s("krav ej inne i (43)"));
+	QCOMPARE(pair("521.1", "204"), s("krav 0,15 (1)"));
+	QCOMPARE(pair("512.2", "304"), s("tillåtet (40)"));
+	QCOMPARE(pair("512.2", "301"), s("tillåtet (40)"));
 }
 
 QTEST_MAIN(DistanceCheckTest)
