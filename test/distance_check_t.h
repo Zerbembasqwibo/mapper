@@ -15,6 +15,8 @@ private slots:
 	void stonesOnTopOfEachOtherAreMoved();
 	void brokenGroundDotsAreMovedApart();
 	void depressionMustNotTouchContour();
+	void zonesAroundObjects();
 	void enlargedMapScalesDistances();
+	void proposalInEditor();
 };
 #endif

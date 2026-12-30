@@ -13,6 +13,18 @@
 #include "core/symbols/line_symbol.h"
 #include "core/symbols/point_symbol.h"
 #include "tools/distance_check.h"
+#include "tools/draw_point_tool.h"
+#include "core/map_part.h"
+#include "core/map_view.h"
+#include "undo/undo_manager.h"
+#include "gui/main_window.h"
+#include "gui/map/map_editor.h"
+#include "gui/map/map_widget.h"
+#include "gui/widgets/symbol_widget.h"
+
+#include <QApplication>
+#include <QMouseEvent>
+#include <QPushButton>
 
 using namespace OpenOrienteering;
 
@@ -20,7 +32,8 @@ namespace {
 
 struct TestMap
 {
-	Map map;
+	std::unique_ptr<Map> owned{new Map()};
+	Map& map = *owned;
 	MapColor* black;
 	MapColor* brown;
 	PointSymbol* stone;
@@ -142,7 +155,7 @@ void DistanceCheckTest::stoneNearCliffWarns()
 	auto const v = checker.check(*near, near->getCoordF());
 	QCOMPARE(int(v.size()), 1);
 	QCOMPARE(v[0].rule->number, 2);
-	QVERIFY(!v[0].asksToMove());
+	QVERIFY(v[0].asksToMove());  // a recommendation, but a new place is proposed
 	QVERIFY(std::abs(v[0].actual - 0.075) < 0.01);
 }
 
@@ -208,6 +221,33 @@ void DistanceCheckTest::depressionMustNotTouchContour()
 	QVERIFY(std::abs(moved.y()) > 0.37);
 }
 
+void DistanceCheckTest::zonesAroundObjects()
+{
+	TestMap t;
+	t.addLine(t.cliff, 0);
+	t.addLine(t.contour, 2);
+	t.addPoint(t.stone, 1, 1);
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(t.map, rules);
+	auto stone = t.candidate(t.stone, 0, 0.5);
+	auto const zones = checker.zones(*stone, stone->getCoordF(), 3.0);
+	// The cliff and the other stone, but not the contour (allowed).
+	QCOMPARE(int(zones.size()), 2);
+	for (auto const& zone : zones)
+	{
+		if (zone.other->getType() == Object::Point)
+		{
+			QVERIFY(std::abs(zone.distance - (0.2 + 0.15 + 0.2)) < 0.001);
+			QVERIFY(zone.required);
+		}
+		else
+		{
+			QVERIFY(std::abs(zone.distance - (0.125 + 0.15 + 0.2)) < 0.001);
+			QVERIFY(!zone.required);
+		}
+	}
+}
+
 void DistanceCheckTest::enlargedMapScalesDistances()
 {
 	TestMap t(10000);
@@ -230,5 +270,70 @@ namespace  {
 	auto const Q_DECL_UNUSED qpa_selected = qputenv("QT_QPA_PLATFORM", "offscreen");  // clazy:exclude=non-pod-global-static
 }
 #endif
+
+void DistanceCheckTest::proposalInEditor()
+{
+	auto* t = new TestMap();  // the map goes to the editor
+	t->addLine(t->cliff, 1.0);
+	t->addPoint(t->stone, 0, 0);
+	auto* map = t->owned.release();  // the editor owns the map
+	
+	auto* window = new MainWindow();
+	auto* editor = new MapEditorController(MapEditorController::MapEditor, map);
+	window->setController(editor);
+	window->resize(900, 700);
+	window->show();
+	auto* map_widget = editor->getMainWidget();
+	map_widget->getMapView()->setZoom(24);
+	map_widget->getMapView()->setCenter(MapCoord(0.0, 0.5));
+	QApplication::processEvents();
+	
+	editor->getSymbolWidget()->selectSingleSymbol(t->stone);
+	editor->setTool(new DrawPointTool(editor, nullptr));
+	QApplication::processEvents();
+	
+	auto const click = map_widget->mapToViewport(MapCoordF(0.1, 0.0)).toPoint();
+	QMouseEvent move(QEvent::MouseMove, click, map_widget->mapToGlobal(click), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(map_widget, &move);
+	QApplication::processEvents();
+	auto const out = qEnvironmentVariable("DISTANCE_CHECK_SHOTS");
+	if (!out.isEmpty())
+		map_widget->grab().save(out + QStringLiteral("/zones.png"));
+	
+	auto* part = map->getCurrentPart();
+	QCOMPARE(part->getNumObjects(), 2);
+	QTest::mouseClick(map_widget, Qt::LeftButton, {}, click);
+	QApplication::processEvents();
+	QCOMPARE(part->getNumObjects(), 3);
+	auto* added = part->getObject(2)->asPoint();
+	QVERIFY(std::abs(added->getCoordF().x() - 0.1) < 0.01);  // not moved yet
+	
+	QPushButton* move_button = nullptr;
+	for (auto* button : map_widget->findChildren<QPushButton*>())
+	{
+		if (button->text() == QString::fromUtf8("Flytta") && button->isVisible())
+			move_button = button;
+	}
+	QVERIFY(move_button);
+	if (!out.isEmpty())
+		map_widget->grab().save(out + QStringLiteral("/proposal.png"));
+	
+	QTest::mouseClick(move_button, Qt::LeftButton);
+	QApplication::processEvents();
+	auto const d = std::sqrt(added->getCoordF().distanceSquaredTo(MapCoordF(0, 0)));
+	QVERIFY2(d - 0.4 >= 0.15 - 0.001, qPrintable(QString::number(d)));
+	if (!out.isEmpty())
+		map_widget->grab().save(out + QStringLiteral("/moved.png"));
+	
+	// Undo puts it back where the user clicked.
+	map->undoManager().undo();
+	QApplication::processEvents();
+	added = part->getObject(2)->asPoint();
+	QVERIFY(std::abs(added->getCoordF().x() - 0.1) < 0.01);
+	
+	editor->setTool(nullptr);
+	window->deleteLater();
+	QApplication::processEvents();
+}
 
 QTEST_MAIN(DistanceCheckTest)

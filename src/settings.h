@@ -80,6 +80,7 @@ public:
 		DistanceCheck_Mode,
 		DistanceCheck_MaxMoveMM,
 		DistanceCheck_RulesFile,
+		DistanceCheck_ShowZones,
 		END_OF_SETTINGSENUM /* Don't add items below this line. */
 	};
 	
@@ -88,7 +89,8 @@ public:
 	{
 		DistanceCheck_Off = 0,
 		DistanceCheck_Warn,
-		DistanceCheck_Move
+		DistanceCheck_Propose,      ///< Suggest a new position, the user decides.
+		DistanceCheck_MoveDirectly  ///< Move at once (undo puts the point back).
 	};
 	
 	enum DeleteBezierPointAction

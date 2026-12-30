@@ -48,21 +48,21 @@ namespace {
 /// The rules table, as exported from the spreadsheet "Avståndsregler ISOM 2017-2".
 const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens åtgärd;Kontrolleras;A-kod;B-kod;Regel-kod
 1;0,15;Krav;Flytta;Vid placering;punkt;punkt;gap
-2;0,15;Rekommendation;Varna;Vid placering;"204;205";"linje;206;301;302;307;501;520;521;522;523";gap
-3;0,15;Rekommendation;Varna;Vid placering;punkt;"linje;206;301;302;307;501;520;521;522;523";gap
+2;0,15;Rekommendation;Flytta;Vid placering;"204;205";"linje;206;301;302;307;501;520;521;522;523";gap
+3;0,15;Rekommendation;Flytta;Vid placering;punkt;"linje;206;301;302;307;501;520;521;522;523";gap
 4;;Tillåtet;Ingen;Vid placering;punkt+!brun;"101;102";allowed
-5;0,15;Rekommendation;Varna;Vid placering;linje;linje+samma-färg;gap
+5;0,15;Rekommendation;Flytta;Vid placering;linje;linje+samma-färg;gap
 6;;Tillåtet;Ingen;Vid placering;"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";"105;106;304;305;306;502;503;504;505;506;507;508;510;511;513;514;515;516;517;518";allowed
 7;;Tillåtet;Ingen;Vid placering;"101;102";"105;106;107";allowed
 8;;Tillåtet;Ingen;Vid placering;"101;102";104;allowed
 9;;Tillåtet;Ingen;Vid placering;"511;513";"505;516";allowed
-10;0,15;Rekommendation;Varna;Vid placering;linje;linje+annan-färg;gap
+10;0,15;Rekommendation;Flytta;Vid placering;linje;linje+annan-färg;gap
 11;;Rekommendation;Varna;Vid placering;"101;102";"201;202";overlap
 12;;Tillåtet;Ingen;Vid placering;"304;305;306;516";"101;102;304;305;306";allowed
 13;;Tillåtet;Ingen;Vid placering;"201;202";"109;110";allowed
-14;0,15;Rekommendation;Varna;Vid placering;"206;301;302;307;501;520;521;522;523";alla;gap
+14;0,15;Rekommendation;Flytta;Vid placering;"206;301;302;307;501;520;521;522;523";alla;gap
 15;;Rekommendation;Varna;Vid placering;"113;114;208-212;308";"punkt;linje";interfere
-16;0,4;Rekommendation;Varna;Vid placering;oframkomlig+!201+!206;oframkomlig+!201+!206;gap
+16;0,4;Rekommendation;Flytta;Vid placering;oframkomlig+!201+!206;oframkomlig+!201+!206;gap
 17;0,4;Krav;Varna;Vid placering;"515;518";-;opening
 18;0,25;Krav;Varna;Vid placering;linje;-;opening
 19;0;Krav;Bryt linje;Vid placering;"109;110";"101;102";notouch
@@ -76,7 +76,7 @@ const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens 
 27;0,25;Krav;Flytta;Vid placering;201;oframkomlig;gap
 28;0,15;Krav;Flytta;Vid placering;202;202;gap
 29;0,15;Krav;Flytta;Vid placering;206;oframkomlig;gap
-30;0,15;Rekommendation;Varna;Vid placering;"208;209";samma;gap
+30;0,15;Rekommendation;Flytta;Vid placering;"208;209";samma;gap
 31;1,2;Krav;Varna;När symbolen lämnas;"208;209";samma;ccmax
 32;0,25;Krav;Flytta;Vid placering;210-212;samma;ccmin
 33;0,6;Krav;Varna;När symbolen lämnas;210-212;samma;ccmax
@@ -533,6 +533,77 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 	return check(candidate, position, objectsNear(position, radius));
 }
 
+std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symbol, const Symbol* other_symbol) const
+{
+	// The rules for this pair: only the most specific ones count.
+	std::vector<const DistanceRule*> matching;
+	auto specificity = -1;
+	for (auto const& rule : rules.rules())
+	{
+		if (rule.when != DistanceRule::AtPlacement)
+			continue;
+		if (!rule.permits()
+		    && rule.kind != DistanceRule::Gap && rule.kind != DistanceRule::NoTouch && rule.kind != DistanceRule::CcMin)
+			continue;
+		if (!ruleMatches(rule, symbol, other_symbol))
+			continue;
+		if (rule.specificity > specificity)
+		{
+			matching.clear();
+			specificity = rule.specificity;
+		}
+		if (rule.specificity == specificity)
+			matching.push_back(&rule);
+	}
+	if (std::any_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->permits(); }))
+		matching.clear();
+	return matching;
+}
+
+std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& candidate, const MapCoordF& position, double radius) const
+{
+	std::vector<Zone> result;
+	auto const* symbol = candidate.getSymbol();
+	if (!symbol)
+		return result;
+	auto const own_radius = pointRadius(candidate);
+	for (auto const* other : objectsNear(position, radius))
+	{
+		auto const matching = activeRules(symbol, other->getSymbol());
+		if (matching.empty())
+			continue;
+		Zone zone;
+		zone.other = other;
+		for (auto const* rule : matching)
+		{
+			auto const required = (rule->has_mm ? rule->mm : 0) * factor;
+			auto distance = 0.0;
+			switch (rule->kind)
+			{
+			case DistanceRule::Gap:
+			case DistanceRule::NoTouch:
+				distance = own_radius + (rule->kind == DistanceRule::Gap ? required : 0)
+				           + (other->getType() == Object::Point ? pointRadius(*other) : halfLineWidth(other->getSymbol()));
+				break;
+			case DistanceRule::CcMin:
+				if (other->getType() != Object::Point)
+					continue;
+				distance = required;
+				break;
+			default:
+				continue;
+			}
+			if (distance > zone.distance)
+				zone.distance = distance;
+			if (rule->level == DistanceRule::Required)
+				zone.required = true;
+		}
+		if (zone.distance > 0)
+			result.push_back(zone);
+	}
+	return result;
+}
+
 std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candidate, const MapCoordF& position, const std::vector<const Object*>& nearby) const
 {
 	std::vector<DistanceViolation> result;
@@ -544,29 +615,8 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 	for (auto const* other : nearby)
 	{
 		auto const* other_symbol = other->getSymbol();
-		
-		// The rules for this pair: only the most specific ones count.
-		std::vector<const DistanceRule*> matching;
-		auto specificity = -1;
-		for (auto const& rule : rules.rules())
-		{
-			if (rule.when != DistanceRule::AtPlacement)
-				continue;
-			if (!rule.permits()
-			    && rule.kind != DistanceRule::Gap && rule.kind != DistanceRule::NoTouch && rule.kind != DistanceRule::CcMin)
-				continue;
-			if (!ruleMatches(rule, symbol, other_symbol))
-				continue;
-			if (rule.specificity > specificity)
-			{
-				matching.clear();
-				specificity = rule.specificity;
-			}
-			if (rule.specificity == specificity)
-				matching.push_back(&rule);
-		}
-		if (matching.empty()
-		    || std::any_of(matching.begin(), matching.end(), [](auto const* rule) { return rule->permits(); }))
+		auto const matching = activeRules(symbol, other_symbol);
+		if (matching.empty())
 			continue;
 		
 		// The geometry.

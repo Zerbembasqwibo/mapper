@@ -123,12 +123,16 @@ EditorSettingsPage::EditorSettingsPage(QWidget* parent)
 	distance_check_mode = new QComboBox();
 	distance_check_mode->addItem(tr("Av"), int(Settings::DistanceCheck_Off));
 	distance_check_mode->addItem(tr("Varna"), int(Settings::DistanceCheck_Warn));
-	distance_check_mode->addItem(tr("Flytta automatiskt"), int(Settings::DistanceCheck_Move));
+	distance_check_mode->addItem(tr("Föreslå ny plats"), int(Settings::DistanceCheck_Propose));
+	distance_check_mode->addItem(tr("Flytta direkt"), int(Settings::DistanceCheck_MoveDirectly));
 	layout->addRow(tr("När en punkt hamnar för nära:"), distance_check_mode);
 	
 	distance_check_max_move = Util::SpinBox::create(2, 0.05, 2.0, tr("mm", "millimeters"), 0.05);
 	distance_check_max_move->setToolTip(tr("Mätt på kartan i 1:15 000. Förstorade kartor räknas om."));
-	layout->addRow(tr("Högsta automatiska flytt:"), distance_check_max_move);
+	layout->addRow(tr("Högsta flytt:"), distance_check_max_move);
+	
+	distance_check_show_zones = new QCheckBox(tr("Visa skyddszoner när en punktsymbol är vald"));
+	layout->addRow(distance_check_show_zones);
 	
 	distance_check_rules_file = new QLineEdit();
 	distance_check_rules_file->setPlaceholderText(tr("Inbyggda regler"));
@@ -182,6 +186,7 @@ void EditorSettingsPage::apply()
 	setSetting(Settings::DistanceCheck_Mode, distance_check_mode->currentData());
 	setSetting(Settings::DistanceCheck_MaxMoveMM, distance_check_max_move->value());
 	setSetting(Settings::DistanceCheck_RulesFile, distance_check_rules_file->text().trimmed());
+	setSetting(Settings::DistanceCheck_ShowZones, distance_check_show_zones->isChecked());
 }
 
 void EditorSettingsPage::reset()
@@ -215,6 +220,7 @@ void EditorSettingsPage::updateWidgets()
 	distance_check_mode->setCurrentIndex(distance_check_mode->findData(getSetting(Settings::DistanceCheck_Mode).toInt()));
 	distance_check_max_move->setValue(getSetting(Settings::DistanceCheck_MaxMoveMM).toDouble());
 	distance_check_rules_file->setText(getSetting(Settings::DistanceCheck_RulesFile).toString());
+	distance_check_show_zones->setChecked(getSetting(Settings::DistanceCheck_ShowZones).toBool());
 }
 
 

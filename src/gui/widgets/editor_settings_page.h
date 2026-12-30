@@ -76,6 +76,7 @@ private:
 	QComboBox* distance_check_mode;
 	QDoubleSpinBox* distance_check_max_move;
 	QLineEdit* distance_check_rules_file;
+	QCheckBox* distance_check_show_zones;
 };
 
 

@@ -145,11 +145,31 @@ public:
 	bool findPosition(const PointObject& candidate, const MapCoordF& position, double max_move, MapCoordF& result) const;
 
 	/**
+	 * A protective zone around an existing object: the centre of the new
+	 * point object must stay outside.
+	 */
+	struct Zone
+	{
+		const Object* other = nullptr;
+		double distance = 0;   ///< map mm, from the point's centre or the path's centre line
+		bool required = false; ///< from a required rule (else recommended)
+	};
+	
+	/**
+	 * Returns the zones of the objects within radius (map mm) of position,
+	 * for a new point object like candidate.
+	 */
+	std::vector<Zone> zones(const PointObject& candidate, const MapCoordF& position, double radius) const;
+	
+	/**
 	 * A text for the user, in Swedish, describing the violations.
 	 */
 	static QString describe(const std::vector<DistanceViolation>& violations);
 
 private:
+	/// The rules which apply to the pair, after precedence; empty if none or if permitted.
+	std::vector<const DistanceRule*> activeRules(const Symbol* symbol, const Symbol* other_symbol) const;
+	
 	std::vector<const Object*> objectsNear(const MapCoordF& position, double radius) const;
 
 	std::vector<DistanceViolation> check(const PointObject& candidate, const MapCoordF& position, const std::vector<const Object*>& nearby) const;

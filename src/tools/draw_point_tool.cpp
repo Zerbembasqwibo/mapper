@@ -42,9 +42,17 @@
 #include <QString>
 #include <QStringList>
 #include <QToolTip>
+#include <QVBoxLayout>
+#include <QPushButton>
+#include <QPainterPathStroker>
+#include <QPainterPath>
+#include <QLabel>
+#include <QHBoxLayout>
+#include <QFrame>
 
 #include "settings.h"
 #include "core/map.h"
+#include "core/map_part.h"
 #include "core/map_coord.h"
 #include "core/map_view.h"
 #include "core/objects/object.h"
@@ -75,6 +83,8 @@ DrawPointTool::DrawPointTool(MapEditorController* editor, QAction* tool_action)
 
 DrawPointTool::~DrawPointTool()
 {
+	if (proposal_widget)
+		proposal_widget->deleteLater();
 	if (preview_object)
 		renderables->removeRenderablesOfObject(preview_object.get(), false);
 }
@@ -98,6 +108,8 @@ void DrawPointTool::initImpl()
 		else
 			preview_object.reset(new PointObject(Map::getUndefinedPoint()));
 	}
+	
+	distance_rules = DistanceRules::fromSettings();
 	
 	angle_helper->addDefaultAnglesDeg(0);
 	angle_helper->setActive(false);
@@ -137,19 +149,24 @@ void DrawPointTool::updatePreviewObject(const MapCoordF& pos)
 	preview_object->setPosition(pos);
 	preview_object->update();
 	renderables->insertRenderablesOfObject(preview_object.get());
+	updateZones(pos);
 	updateDirtyRect();
 }
 
 void DrawPointTool::createObject()
 {
+	// A proposal still open when the next point is placed: keep the point where it is.
+	resolveProposal(false);
+	
 	PointObject* point = preview_object->duplicate()->asPoint();
 	
 	// Distance check (ISOM 2017-2). Alt skips the check for one click.
 	MapCoordF new_position;
-	auto moved = false;
+	QString message;
+	auto proposed = false;
 	auto const mode = Settings::getInstance().getSetting(Settings::DistanceCheck_Mode).toInt();
 	if (mode != Settings::DistanceCheck_Off && !(active_modifiers & Qt::AltModifier))
-		moved = checkDistances(*point, mode == Settings::DistanceCheck_Move, new_position);
+		proposed = checkDistances(*point, mode != Settings::DistanceCheck_Warn, new_position, message);
 	
 	int index = map()->addObject(point);
 	map()->clearObjectSelection(false);
@@ -160,41 +177,44 @@ void DrawPointTool::createObject()
 	undo_step->addObject(index);
 	map()->push(undo_step);
 	
-	if (moved)
+	if (proposed && mode == Settings::DistanceCheck_MoveDirectly)
 	{
-		// The move is an undo step of its own:
-		// the first Ctrl+Z puts the point where the user clicked.
-		auto move_undo_step = new ReplaceObjectsUndoStep(map());
-		auto undo_duplicate = point->duplicate();
-		undo_duplicate->setMap(map());
-		move_undo_step->addObject(point, undo_duplicate);
-		map()->push(move_undo_step);
-		
-		point->setPosition(new_position);
-		point->update();
-		map()->setObjectsDirty();
-		map()->emitSelectionEdited();
+		movePoint(point, new_position);
+		message += QLatin1Char('\n') + tr("Ctrl+Z: lägg punkten där du klickade. Ctrl+Z igen: ta bort den.");
+	}
+	else if (proposed)
+	{
+		pending_object = point;
+		pending_position = new_position;
+		showProposal(message);
+		updateDirtyRect();
+		return;
+	}
+	
+	if (!message.isEmpty())
+	{
+		mainWindow()->showStatusBarMessage(QString(message).replace(QLatin1Char('\n'), QLatin1String(" | ")), 12000);
+		if (!editor->isInMobileMode() && cur_map_widget)
+			QToolTip::showText(cur_map_widget->mapToGlobal(cur_pos), message, cur_map_widget);
 	}
 }
 
-bool DrawPointTool::checkDistances(const PointObject& point, bool may_move, MapCoordF& result)
+bool DrawPointTool::checkDistances(const PointObject& point, bool may_move, MapCoordF& result, QString& message)
 {
 	QString error;
-	auto const rules = DistanceRules::fromSettings(&error);
-	if (rules.isEmpty())
+	distance_rules = DistanceRules::fromSettings(&error);
+	if (distance_rules.isEmpty())
 		return false;
-	DistanceChecker const checker(*map(), rules);
+	DistanceChecker const checker(*map(), distance_rules);
 	auto const position = point.getCoordF();
 	auto violations = checker.check(point, position);
 	if (violations.empty())
 	{
-		if (!error.isEmpty())
-			mainWindow()->showStatusBarMessage(error, 8000);
+		message = error;
 		return false;
 	}
 	
-	QString message;
-	auto moved = false;
+	QLocale const locale(QLocale::Swedish, QLocale::Sweden);
 	auto const asks_to_move = std::any_of(violations.begin(), violations.end(), [](auto const& v) { return v.asksToMove(); });
 	if (may_move && asks_to_move)
 	{
@@ -205,36 +225,205 @@ bool DrawPointTool::checkDistances(const PointObject& point, bool may_move, MapC
 			auto const moved_mm = std::sqrt(position.distanceSquaredTo(new_position)) / checker.scaleFactor();
 			auto const metres = moved_mm * 15.0;  // ISOM mm at 1:15 000
 			result = new_position;
-			moved = true;
-			QLocale const locale(QLocale::Swedish, QLocale::Sweden);
-			message = tr("Flyttad %1 mm (%2 m) för att uppfylla minsta avstånd:")
-			          .arg(locale.toString(moved_mm, 'f', 2), locale.toString(metres, 'f', 1))
-			          + QLatin1Char('\n') + DistanceChecker::describe(violations)
-			          + QLatin1Char('\n') + tr("Ctrl+Z: lägg punkten där du klickade. Ctrl+Z igen: ta bort den. Håll Alt när du klickar för att hoppa över kontrollen.");
-			violations = checker.check(point, new_position);
-			if (!violations.empty())
-				message += QLatin1Char('\n') + tr("Kvar på nya platsen:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
+			message = DistanceChecker::describe(violations)
+			          + QLatin1Char('\n') + tr("Ny plats: %1 mm (%2 m) bort.")
+			          .arg(locale.toString(moved_mm, 'f', 2), locale.toString(metres, 'f', 1));
+			auto const remaining = checker.check(point, new_position);
+			if (!remaining.empty())
+				message += QLatin1Char('\n') + tr("Kvar på nya platsen:") + QLatin1Char('\n') + DistanceChecker::describe(remaining);
+			return true;
 		}
-		else
-		{
-			message = tr("Ingen giltig plats inom %1 mm. Punkten ligger där du klickade:")
-			          .arg(QLocale(QLocale::Swedish, QLocale::Sweden).toString(max_move, 'f', 2))
-			          + QLatin1Char('\n') + DistanceChecker::describe(violations);
-		}
-	}
-	else
-	{
-		message = tr("Avståndsvarning:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
+		message = tr("Ingen giltig plats inom %1 mm. Punkten ligger där du klickade:")
+		          .arg(locale.toString(max_move, 'f', 2))
+		          + QLatin1Char('\n') + DistanceChecker::describe(violations);
+		return false;
 	}
 	
-	mainWindow()->showStatusBarMessage(QString(message).replace(QLatin1Char('\n'), QLatin1String(" | ")), 12000);
-	if (!editor->isInMobileMode() && cur_map_widget)
-		QToolTip::showText(cur_map_widget->mapToGlobal(cur_pos), message, cur_map_widget);
-	return moved;
+	message = tr("Avståndsvarning:") + QLatin1Char('\n') + DistanceChecker::describe(violations);
+	return false;
+}
+
+void DrawPointTool::movePoint(PointObject* point, const MapCoordF& position)
+{
+	// The move is an undo step of its own:
+	// Ctrl+Z puts the point back where the user clicked.
+	auto move_undo_step = new ReplaceObjectsUndoStep(map());
+	auto undo_duplicate = point->duplicate();
+	undo_duplicate->setMap(map());
+	move_undo_step->addObject(point, undo_duplicate);
+	map()->push(move_undo_step);
+	
+	point->setPosition(position);
+	point->update();
+	map()->setObjectsDirty();
+	map()->emitSelectionEdited();
+}
+
+void DrawPointTool::showProposal(const QString& text)
+{
+	if (proposal_widget)
+		proposal_widget->deleteLater();
+	auto* widget = cur_map_widget ? cur_map_widget : editor->getMainWidget();
+	if (!widget)
+		return;
+	
+	auto const mobile = editor->isInMobileMode();
+	auto* frame = new QFrame(widget);
+	frame->setAutoFillBackground(true);
+	frame->setFrameShape(QFrame::StyledPanel);
+	frame->setStyleSheet(QStringLiteral("QFrame { background: #1f2937; color: white; border-radius: 10px; }"
+	                                    "QLabel { color: white; }"
+	                                    "QPushButton { min-height: %1px; padding: 0 14px; border-radius: 8px; font-weight: bold; }"
+	                                    "QPushButton#move { background: #3b82f6; color: white; }"
+	                                    "QPushButton#keep { background: #374151; color: #e5e7eb; }")
+	                     .arg(mobile ? 48 : 30));
+	auto* layout = new QVBoxLayout(frame);
+	auto* label = new QLabel(text);
+	label->setWordWrap(true);
+	label->setMaximumWidth(mobile ? 340 : 420);
+	layout->addWidget(label);
+	auto* buttons = new QHBoxLayout();
+	auto* keep = new QPushButton(tr("Behåll här"));
+	keep->setObjectName(QStringLiteral("keep"));
+	auto* move = new QPushButton(tr("Flytta"));
+	move->setObjectName(QStringLiteral("move"));
+	move->setDefault(true);
+	buttons->addStretch(1);
+	buttons->addWidget(keep);
+	buttons->addWidget(move);
+	layout->addLayout(buttons);
+	if (!mobile)
+		layout->addWidget(new QLabel(tr("Enter: flytta · Esc: behåll")));
+	connect(move, &QPushButton::clicked, this, [this]() { resolveProposal(true); });
+	connect(keep, &QPushButton::clicked, this, [this]() { resolveProposal(false); });
+	
+	// Place it near the proposed position, inside the map widget.
+	frame->adjustSize();
+	auto pos = widget->mapToViewport(pending_position).toPoint() + QPoint(-frame->width() / 2, 24);
+	pos.setX(qBound(4, pos.x(), std::max(4, widget->width() - frame->width() - 4)));
+	if (pos.y() + frame->height() > widget->height() - 4)
+		pos.setY(widget->mapToViewport(pending_position).toPoint().y() - frame->height() - 24);
+	pos.setY(qBound(4, pos.y(), std::max(4, widget->height() - frame->height() - 4)));
+	frame->move(pos);
+	frame->show();
+	frame->raise();
+	proposal_widget = frame;
+}
+
+void DrawPointTool::resolveProposal(bool accept)
+{
+	if (proposal_widget)
+	{
+		proposal_widget->hide();
+		proposal_widget->deleteLater();
+		proposal_widget = nullptr;
+	}
+	if (!pending_object)
+		return;
+	auto* point = pending_object;
+	pending_object = nullptr;
+	// The point may have been removed meanwhile (e.g. by undo).
+	if (accept && map()->getCurrentPart() && map()->getCurrentPart()->contains(point))
+		movePoint(point, pending_position);
+	updateDirtyRect();
+}
+
+void DrawPointTool::updateZones(const MapCoordF& pos)
+{
+	zones.clear();
+	auto const mode = Settings::getInstance().getSetting(Settings::DistanceCheck_Mode).toInt();
+	if (mode == Settings::DistanceCheck_Off
+	    || !Settings::getInstance().getSetting(Settings::DistanceCheck_ShowZones).toBool()
+	    || distance_rules.isEmpty()
+	    || !preview_object || preview_object->getSymbol()->getType() != Symbol::Point)
+		return;
+	DistanceChecker const checker(*map(), distance_rules);
+	zones_centre = pos;
+	zones_radius = 3.0 * checker.scaleFactor();  // 3 mm on a 1:15 000 map (45 m)
+	zones = checker.zones(*preview_object, pos, zones_radius);
+}
+
+void DrawPointTool::drawDistanceCheck(QPainter* painter, MapWidget* widget)
+{
+	auto const* map_view = widget->getMapView();
+	auto const px_per_mm = map_view->lengthToPixel(1000.0);
+	painter->save();
+	painter->setRenderHint(QPainter::Antialiasing);
+	
+	if (!zones.empty() && !isDragging())
+	{
+		// The zones near the cursor only, faded at the edge.
+		auto const centre = widget->mapToViewport(zones_centre);
+		auto const radius_px = zones_radius * px_per_mm;
+		QPainterPath clip;
+		clip.addEllipse(centre, radius_px, radius_px);
+		painter->setClipPath(clip);
+		
+		QPainterPath required, recommended;
+		required.setFillRule(Qt::WindingFill);
+		recommended.setFillRule(Qt::WindingFill);
+		for (auto const& zone : zones)
+		{
+			auto& target = zone.required ? required : recommended;
+			auto const d = zone.distance * px_per_mm;
+			if (zone.other->getType() == Object::Point)
+			{
+				target.addEllipse(widget->mapToViewport(zone.other->asPoint()->getCoordF()), d, d);
+			}
+			else if (zone.other->getType() == Object::Path)
+			{
+				QPainterPath line;
+				for (auto const& part : zone.other->asPath()->parts())
+				{
+					auto first = true;
+					for (auto const& pc : part.path_coords)
+					{
+						auto const p = widget->mapToViewport(pc.pos);
+						if (first)
+							line.moveTo(p);
+						else
+							line.lineTo(p);
+						first = false;
+					}
+					if (part.isClosed())
+						line.closeSubpath();
+				}
+				QPainterPathStroker stroker;
+				stroker.setWidth(2 * d);
+				stroker.setCapStyle(Qt::RoundCap);
+				stroker.setJoinStyle(Qt::RoundJoin);
+				target.addPath(stroker.createStroke(line));
+			}
+		}
+		painter->setPen(Qt::NoPen);
+		painter->fillPath(recommended, QColor(245, 158, 11, 60));
+		painter->fillPath(required, QColor(234, 88, 12, 90));
+		painter->setClipping(false);
+	}
+	
+	if (pending_object)
+	{
+		// The proposal: a line from the point to the new position, and a ring there.
+		auto const from = widget->mapToViewport(pending_object->getCoordF());
+		auto const to = widget->mapToViewport(pending_position);
+		auto const& extent = pending_object->getExtent();
+		auto const ring = std::max(8.0, 0.5 * std::max(extent.width(), extent.height()) * px_per_mm + 4);
+		QPen pen(QColor(59, 130, 246), 2, Qt::DashLine);
+		painter->setPen(pen);
+		painter->setBrush(Qt::NoBrush);
+		painter->drawLine(from, to);
+		pen.setStyle(Qt::SolidLine);
+		pen.setWidth(3);
+		painter->setPen(pen);
+		painter->drawEllipse(to, ring, ring);
+	}
+	
+	painter->restore();
 }
 
 void DrawPointTool::leaveEvent(QEvent* /*unused*/)
 {
+	zones.clear();
 	map()->clearDrawingBoundingBox();
 }
 
@@ -255,6 +444,8 @@ void DrawPointTool::clickRelease()
 	
 	map()->clearDrawingBoundingBox();
 	renderables->removeRenderablesOfObject(preview_object.get(), false);
+	if (pending_object)
+		updateDirtyRect();  // keep showing the proposal
 	updateStatusText();
 }
 
@@ -293,6 +484,22 @@ void DrawPointTool::dragFinish()
 
 bool DrawPointTool::keyPress(QKeyEvent* event)
 {
+	if (pending_object)
+	{
+		switch (event->key())
+		{
+		case Qt::Key_Return:
+		case Qt::Key_Enter:
+			resolveProposal(true);
+			return true;
+		case Qt::Key_Escape:
+			resolveProposal(false);
+			return true;
+		default:
+			break;
+		}
+	}
+	
 	switch (event->key())
 	{
 	case Qt::Key_Tab:
@@ -348,6 +555,8 @@ void DrawPointTool::drawImpl(QPainter* painter, MapWidget* widget)
 {
 	Q_ASSERT(preview_object);
 	
+	drawDistanceCheck(painter, widget);
+	
 	const MapView* map_view = widget->getMapView();
 	painter->save();
 	painter->translate(widget->width() / 2.0 + map_view->panOffset().x(),
@@ -388,6 +597,17 @@ int DrawPointTool::updateDirtyRectImpl(QRectF& rect)
 	
 	int result = 0;
 	rectIncludeSafe(rect, preview_object->getExtent());
+	if (!zones.empty())
+	{
+		rectIncludeSafe(rect, QRectF(zones_centre.x() - zones_radius, zones_centre.y() - zones_radius,
+		                             2 * zones_radius, 2 * zones_radius));
+	}
+	if (pending_object)
+	{
+		rectIncludeSafe(rect, pending_object->getExtent());
+		rectInclude(rect, pending_position);
+		result = std::max(result, 40);
+	}
 	if (isDragging() && preview_object->getSymbol()->isRotatable())
 	{
 		rectInclude(rect, constrained_click_pos_map);

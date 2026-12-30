@@ -25,10 +25,13 @@
 #include <memory>
 
 #include <QObject>
+#include <QPointer>
 #include <QPointF>
 #include <QString>
 
 #include "tool_base.h"
+#include "core/map_coord.h"
+#include "tools/distance_check.h"
 
 class QAction;
 class QEvent;
@@ -36,10 +39,10 @@ class QKeyEvent;
 class QPainter;
 class QPointF;
 class QRectF;
+class QWidget;
 
 namespace OpenOrienteering {
 
-class MapCoordF;
 class MapEditorController;
 class MapRenderables;
 class MapWidget;
@@ -80,7 +83,22 @@ protected:
 	 * 
 	 * Returns true if the point shall be moved to result.
 	 */
-	bool checkDistances(const PointObject& point, bool may_move, MapCoordF& result);
+	bool checkDistances(const PointObject& point, bool may_move, MapCoordF& result, QString& message);
+	
+	/// Moves the point to the proposed position (as an undo step of its own).
+	void movePoint(PointObject* point, const MapCoordF& position);
+	
+	/// Shows the proposal to move the new point, with buttons.
+	void showProposal(const QString& text);
+	
+	/// Applies or drops the pending proposal.
+	void resolveProposal(bool accept);
+	
+	/// Recalculates the protective zones around the cursor.
+	void updateZones(const MapCoordF& pos);
+	
+	/// Draws the protective zones and the proposal.
+	void drawDistanceCheck(QPainter* painter, MapWidget* widget);
 	
 	/**
 	 * Calculates the object's rotation for the given mouse position.
@@ -107,6 +125,15 @@ protected:
 	
 	std::unique_ptr<PointObject> preview_object;
 	std::unique_ptr<MapRenderables> renderables;
+	
+	// Distance check
+	DistanceRules distance_rules;
+	std::vector<DistanceChecker::Zone> zones;
+	MapCoordF zones_centre;
+	double zones_radius = 0;
+	PointObject* pending_object = nullptr;
+	MapCoordF pending_position;
+	QPointer<QWidget> proposal_widget;
 };
 
 
