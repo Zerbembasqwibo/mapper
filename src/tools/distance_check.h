@@ -20,8 +20,14 @@
 #ifndef OPENORIENTEERING_DISTANCE_CHECK_H
 #define OPENORIENTEERING_DISTANCE_CHECK_H
 
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
+#include <QImage>
+#include <QPainterPath>
+#include <QPointF>
+#include <QRectF>
 #include <QString>
 
 #include "core/map_coord.h"
@@ -151,9 +157,26 @@ public:
 	struct Zone
 	{
 		const Object* other = nullptr;
-		double distance = 0;   ///< map mm, from the point's centre or the path's centre line
+		QPainterPath shape;    ///< map mm: the edge of the new symbol must stay outside
 		bool required = false; ///< from a required rule (else recommended)
 	};
+	
+	/**
+	 * The shape of a point object as drawn, relative to its position.
+	 */
+	struct Footprint
+	{
+		std::vector<QPointF> boundary;  ///< map mm, relative to the position
+		QImage mask;                    ///< drawn pixels
+		QRectF rect;                    ///< the mask's area, relative to the position
+		QPainterPath path;              ///< the outline, relative to the position
+		double radius = 0;              ///< largest distance of the boundary from the position
+		
+		bool contains(const QPointF& relative) const;
+	};
+	
+	/// Returns the footprint of a point object (computed from its renderables).
+	static Footprint footprintOf(const Map& map, const Object& object);
 	
 	/**
 	 * Returns the zones of the objects within radius (map mm) of position,
@@ -174,9 +197,15 @@ private:
 
 	std::vector<DistanceViolation> check(const PointObject& candidate, const MapCoordF& position, const std::vector<const Object*>& nearby) const;
 
+	const Footprint& footprint(const Object& object) const;
+	
+	/// The gap between the candidate at position and the other object (map mm), exact up to limit.
+	double gapTo(const Footprint& own, const MapCoordF& position, const Object& other, double limit) const;
+	
 	const Map& map;
 	const DistanceRules& rules;
 	double factor = 1;
+	mutable std::unordered_map<const Object*, Footprint> footprints;
 };
 
 

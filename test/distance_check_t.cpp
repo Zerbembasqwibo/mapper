@@ -218,7 +218,34 @@ void DistanceCheckTest::depressionMustNotTouchContour()
 	MapCoordF moved;
 	QVERIFY(checker.findPosition(*dep, dep->getCoordF(), 0.5, moved));
 	QVERIFY(checker.check(*dep, moved).empty());
-	QVERIFY(std::abs(moved.y()) > 0.37);
+	QVERIFY(std::abs(moved.y()) > 0.36);
+}
+
+void DistanceCheckTest::shapeIsMeasuredNotCentre()
+{
+	TestMap t;
+	t.addLine(t.contour, 0);
+	// A pit whose drawing lies 0.5 mm above its position, like a V with the point at its tip.
+	auto* dot = new PointSymbol();
+	dot->setInnerColor(t.brown);
+	dot->setInnerRadius(150);
+	auto* element = new PointObject(dot);
+	element->setPosition(MapCoordF(0, -0.5));
+	auto* pit = new PointSymbol();
+	pit->setNumberComponent(0, 112);
+	pit->addElement(0, element, dot);
+	t.map.addSymbol(pit, t.map.getNumSymbols());
+	
+	auto const rules = DistanceRules::builtin();
+	DistanceChecker const checker(t.map, rules);
+	// Position 0.4 mm below the contour, but the drawing overlaps it.
+	auto below = t.candidate(pit, 0, 0.4);
+	auto const v = checker.check(*below, below->getCoordF());
+	QCOMPARE(int(v.size()), 1);
+	QCOMPARE(v[0].rule->number, 21);
+	// Position 0.4 mm above the contour: the drawing is far away.
+	auto above = t.candidate(pit, 0, -0.4);
+	QVERIFY(checker.check(*above, above->getCoordF()).empty());
 }
 
 void DistanceCheckTest::zonesAroundObjects()
@@ -237,12 +264,16 @@ void DistanceCheckTest::zonesAroundObjects()
 	{
 		if (zone.other->getType() == Object::Point)
 		{
-			QVERIFY(std::abs(zone.distance - (0.2 + 0.15 + 0.2)) < 0.001);
+			// Stone (radius 0.2) plus 0.15 mm: the edge of the new stone must stay outside.
+			QVERIFY(zone.shape.contains(QPointF(1.3, 1)));
+			QVERIFY(!zone.shape.contains(QPointF(1.4, 1)));
 			QVERIFY(zone.required);
 		}
 		else
 		{
-			QVERIFY(std::abs(zone.distance - (0.125 + 0.15 + 0.2)) < 0.001);
+			// Cliff (half width 0.125) plus 0.15 mm.
+			QVERIFY(zone.shape.contains(QPointF(0.5, 0.25)));
+			QVERIFY(!zone.shape.contains(QPointF(0.5, 0.3)));
 			QVERIFY(!zone.required);
 		}
 	}

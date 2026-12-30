@@ -42,6 +42,7 @@
 #include <QString>
 #include <QStringList>
 #include <QToolTip>
+#include <QTransform>
 #include <QVBoxLayout>
 #include <QPushButton>
 #include <QPainterPathStroker>
@@ -159,6 +160,7 @@ void DrawPointTool::createObject()
 	resolveProposal(false);
 	
 	PointObject* point = preview_object->duplicate()->asPoint();
+	point->update();
 	
 	// Distance check (ISOM 2017-2). Alt skips the check for one click.
 	MapCoordF new_position;
@@ -359,42 +361,17 @@ void DrawPointTool::drawDistanceCheck(QPainter* painter, MapWidget* widget)
 		clip.addEllipse(centre, radius_px, radius_px);
 		painter->setClipPath(clip);
 		
+		// Map coordinates to the viewport (an affine transform).
+		auto const o = widget->mapToViewport(MapCoordF(0, 0));
+		auto const ex = widget->mapToViewport(MapCoordF(1, 0)) - o;
+		auto const ey = widget->mapToViewport(MapCoordF(0, 1)) - o;
+		QTransform const to_viewport(ex.x(), ex.y(), ey.x(), ey.y(), o.x(), o.y());
+		
 		QPainterPath required, recommended;
 		required.setFillRule(Qt::WindingFill);
 		recommended.setFillRule(Qt::WindingFill);
 		for (auto const& zone : zones)
-		{
-			auto& target = zone.required ? required : recommended;
-			auto const d = zone.distance * px_per_mm;
-			if (zone.other->getType() == Object::Point)
-			{
-				target.addEllipse(widget->mapToViewport(zone.other->asPoint()->getCoordF()), d, d);
-			}
-			else if (zone.other->getType() == Object::Path)
-			{
-				QPainterPath line;
-				for (auto const& part : zone.other->asPath()->parts())
-				{
-					auto first = true;
-					for (auto const& pc : part.path_coords)
-					{
-						auto const p = widget->mapToViewport(pc.pos);
-						if (first)
-							line.moveTo(p);
-						else
-							line.lineTo(p);
-						first = false;
-					}
-					if (part.isClosed())
-						line.closeSubpath();
-				}
-				QPainterPathStroker stroker;
-				stroker.setWidth(2 * d);
-				stroker.setCapStyle(Qt::RoundCap);
-				stroker.setJoinStyle(Qt::RoundJoin);
-				target.addPath(stroker.createStroke(line));
-			}
-		}
+			(zone.required ? required : recommended).addPath(to_viewport.map(zone.shape));
 		painter->setPen(Qt::NoPen);
 		painter->fillPath(recommended, QColor(245, 158, 11, 60));
 		painter->fillPath(required, QColor(234, 88, 12, 90));

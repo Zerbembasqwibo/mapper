@@ -27,7 +27,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
+#include <QBitmap>
+#include <QPainter>
+#include <QPainterPathStroker>
 #include <QRectF>
+#include <QRegion>
+#include <QTransform>
 #include <QStringList>
 #include <QVariant>
 
@@ -35,6 +40,7 @@
 #include "core/map.h"
 #include "core/map_part.h"
 #include "core/path_coord.h"
+#include "core/renderables/renderable.h"
 #include "core/objects/object.h"
 #include "core/symbols/combined_symbol.h"
 #include "core/symbols/line_symbol.h"
@@ -65,7 +71,7 @@ const char* const builtin_rules_csv = R"CSV(Nr;Mått mm (1:15 000);Nivå;Appens 
 16;0,4;Rekommendation;Flytta;Vid placering;oframkomlig+!201+!206;oframkomlig+!201+!206;gap
 17;0,4;Krav;Varna;Vid placering;"515;518";-;opening
 18;0,25;Krav;Varna;Vid placering;linje;-;opening
-19;0;Krav;Bryt linje;Vid placering;"109;110";"101;102";notouch
+19;0;Krav;Flytta;Vid placering;"109;110";"101;102";notouch
 20;0;Krav;Flytta;Vid placering;111;brun;notouch
 21;0;Krav;Flytta;Vid placering;112;brun;notouch
 22;0;Krav;Flytta;Vid placering;115;brun;notouch
@@ -560,13 +566,153 @@ std::vector<const DistanceRule*> DistanceChecker::activeRules(const Symbol* symb
 	return matching;
 }
 
+bool DistanceChecker::Footprint::contains(const QPointF& relative) const
+{
+	if (mask.isNull() || !rect.contains(relative))
+		return false;
+	auto const x = int((relative.x() - rect.left()) / rect.width() * mask.width());
+	auto const y = int((relative.y() - rect.top()) / rect.height() * mask.height());
+	if (x < 0 || y < 0 || x >= mask.width() || y >= mask.height())
+		return false;
+	return qAlpha(mask.pixel(x, y)) > 0;
+}
+
+DistanceChecker::Footprint DistanceChecker::footprintOf(const Map& map, const Object& object)
+{
+	Footprint result;
+	auto const position = object.getType() == Object::Point ? object.asPoint()->getCoordF() : MapCoordF(object.getExtent().center());
+	auto const extent = object.getExtent();
+	if (!extent.isValid() || extent.width() <= 0 || extent.height() <= 0)
+	{
+		result.boundary.push_back(QPointF(0, 0));
+		result.path.addEllipse(QPointF(0, 0), 0.05, 0.05);
+		result.radius = 0.05;
+		return result;
+	}
+	
+	// Draw the object into a small image.
+	auto const resolution = std::max(0.004, std::max(extent.width(), extent.height()) / 160);
+	auto const width = std::max(1, int(std::ceil(extent.width() / resolution)));
+	auto const height = std::max(1, int(std::ceil(extent.height() / resolution)));
+	QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+	image.fill(Qt::transparent);
+	{
+		QPainter painter(&image);
+		painter.scale(1 / resolution, 1 / resolution);
+		painter.translate(-extent.left(), -extent.top());
+		RenderConfig const config = { map, extent, 1 / resolution, RenderConfig::DisableAntialiasing, 1.0 };
+		for (int c = 0; c < map.getNumColors(); ++c)
+			object.renderables().draw(c, Qt::black, &painter, config);
+	}
+	
+	result.mask = image;
+	result.rect = QRectF(extent.left() - position.x(), extent.top() - position.y(),
+	                     width * resolution, height * resolution);
+	
+	// The boundary pixels.
+	auto filled = [&image](int x, int y) {
+		return x >= 0 && y >= 0 && x < image.width() && y < image.height() && qAlpha(image.pixel(x, y)) > 0;
+	};
+	std::vector<QPointF> boundary;
+	for (int y = 0; y < height; ++y)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			if (!filled(x, y))
+				continue;
+			if (filled(x - 1, y) && filled(x + 1, y) && filled(x, y - 1) && filled(x, y + 1))
+				continue;
+			boundary.emplace_back(result.rect.left() + (x + 0.5) * resolution,
+			                      result.rect.top() + (y + 0.5) * resolution);
+		}
+	}
+	if (boundary.empty())
+		boundary.emplace_back(0, 0);
+	auto const step = std::max<std::size_t>(1, boundary.size() / 240);
+	for (std::size_t i = 0; i < boundary.size(); i += step)
+		result.boundary.push_back(boundary[i]);
+	for (auto const& p : result.boundary)
+		result.radius = std::max(result.radius, std::hypot(p.x(), p.y()) + resolution);
+	
+	// The outline as a path.
+	QRegion const region(QBitmap::fromImage(image.createAlphaMask()));
+	QPainterPath pixels;
+	pixels.addRegion(region);
+	QTransform transform;
+	transform.translate(result.rect.left(), result.rect.top());
+	transform.scale(resolution, resolution);
+	result.path = transform.map(pixels).simplified();
+	return result;
+}
+
+const DistanceChecker::Footprint& DistanceChecker::footprint(const Object& object) const
+{
+	auto found = footprints.find(&object);
+	if (found == footprints.end())
+		found = footprints.emplace(&object, footprintOf(map, object)).first;
+	return found->second;
+}
+
+double DistanceChecker::gapTo(const Footprint& own, const MapCoordF& position, const Object& other, double limit) const
+{
+	auto const* other_symbol = other.getSymbol();
+	if (other.getType() == Object::Point)
+	{
+		auto const& theirs = footprint(other);
+		auto const other_position = other.asPoint()->getCoordF();
+		auto const offset = QPointF(position.x() - other_position.x(), position.y() - other_position.y());
+		auto const rough = std::hypot(offset.x(), offset.y()) - own.radius - theirs.radius;
+		if (rough > limit)
+			return rough;
+		// Overlap?
+		for (auto const& p : own.boundary)
+		{
+			if (theirs.contains(p + offset))
+				return -0.01;
+		}
+		for (auto const& p : theirs.boundary)
+		{
+			if (own.contains(p - offset))
+				return -0.01;
+		}
+		auto best = std::numeric_limits<double>::max();
+		for (auto const& p : own.boundary)
+		{
+			auto const a = p + offset;
+			for (auto const& q : theirs.boundary)
+				best = std::min(best, (a.x() - q.x()) * (a.x() - q.x()) + (a.y() - q.y()) * (a.y() - q.y()));
+		}
+		return std::sqrt(best);
+	}
+	
+	if (other.getType() == Object::Path)
+	{
+		auto const* path = other.asPath();
+		auto const half_width = halfLineWidth(other_symbol);
+		if (isAreaSymbol(other_symbol) && path->isPointInsideArea(position))
+			return -0.01;
+		auto const centre = std::sqrt(path->findClosestPointTo(position).distance_squared);
+		auto const rough = centre - own.radius - half_width;
+		if (rough > limit)
+			return rough;
+		auto best = std::numeric_limits<double>::max();
+		for (auto const& p : own.boundary)
+		{
+			MapCoordF const q(position.x() + p.x(), position.y() + p.y());
+			best = std::min(best, std::sqrt(path->findClosestPointTo(q).distance_squared));
+		}
+		return best - half_width;
+	}
+	return std::numeric_limits<double>::max();
+}
+
 std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& candidate, const MapCoordF& position, double radius) const
 {
 	std::vector<Zone> result;
 	auto const* symbol = candidate.getSymbol();
 	if (!symbol)
 		return result;
-	auto const own_radius = pointRadius(candidate);
+	auto const& own = footprint(candidate);
 	for (auto const* other : objectsNear(position, radius))
 	{
 		auto const matching = activeRules(symbol, other->getSymbol());
@@ -574,32 +720,81 @@ std::vector<DistanceChecker::Zone> DistanceChecker::zones(const PointObject& can
 			continue;
 		Zone zone;
 		zone.other = other;
+		auto widen = 0.0;
+		auto has_zone = false;
+		auto centre_distance = 0.0;
 		for (auto const* rule : matching)
 		{
 			auto const required = (rule->has_mm ? rule->mm : 0) * factor;
-			auto distance = 0.0;
 			switch (rule->kind)
 			{
 			case DistanceRule::Gap:
+				widen = std::max(widen, required);
+				has_zone = true;
+				break;
 			case DistanceRule::NoTouch:
-				distance = own_radius + (rule->kind == DistanceRule::Gap ? required : 0)
-				           + (other->getType() == Object::Point ? pointRadius(*other) : halfLineWidth(other->getSymbol()));
+				widen = std::max(widen, 0.03 * factor);  // make it visible
+				has_zone = true;
 				break;
 			case DistanceRule::CcMin:
-				if (other->getType() != Object::Point)
-					continue;
-				distance = required;
+				if (other->getType() == Object::Point)
+					centre_distance = std::max(centre_distance, required);
 				break;
 			default:
 				continue;
 			}
-			if (distance > zone.distance)
-				zone.distance = distance;
 			if (rule->level == DistanceRule::Required)
 				zone.required = true;
 		}
-		if (zone.distance > 0)
+		
+		QPainterPath shape;
+		shape.setFillRule(Qt::WindingFill);
+		if (has_zone && other->getType() == Object::Point)
+		{
+			auto const p = other->asPoint()->getCoordF();
+			auto outline = footprint(*other).path.translated(p.x(), p.y());
+			QPainterPathStroker stroker;
+			stroker.setWidth(2 * widen);
+			stroker.setCapStyle(Qt::RoundCap);
+			stroker.setJoinStyle(Qt::RoundJoin);
+			shape.addPath(outline);
+			shape.addPath(stroker.createStroke(outline));
+		}
+		else if (has_zone && other->getType() == Object::Path)
+		{
+			QPainterPath line;
+			for (auto const& part : other->asPath()->parts())
+			{
+				auto first = true;
+				for (auto const& pc : part.path_coords)
+				{
+					if (first)
+						line.moveTo(pc.pos);
+					else
+						line.lineTo(pc.pos);
+					first = false;
+				}
+				if (part.isClosed())
+					line.closeSubpath();
+			}
+			QPainterPathStroker stroker;
+			stroker.setWidth(2 * (halfLineWidth(other->getSymbol()) + widen));
+			stroker.setCapStyle(Qt::RoundCap);
+			stroker.setJoinStyle(Qt::RoundJoin);
+			shape.addPath(stroker.createStroke(line));
+		}
+		if (centre_distance > 0)
+		{
+			// Centre to centre: the zone for the edge of the new symbol.
+			auto const p = other->asPoint()->getCoordF();
+			auto const r = std::max(0.0, centre_distance - own.radius);
+			shape.addEllipse(QPointF(p.x(), p.y()), r, r);
+		}
+		if (!shape.isEmpty())
+		{
+			zone.shape = shape;
 			result.push_back(zone);
+		}
 	}
 	return result;
 }
@@ -610,7 +805,7 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 	auto const* symbol = candidate.getSymbol();
 	if (!symbol)
 		return result;
-	auto const radius = pointRadius(candidate);
+	auto const& own = footprint(candidate);
 	
 	for (auto const* other : nearby)
 	{
@@ -620,23 +815,13 @@ std::vector<DistanceViolation> DistanceChecker::check(const PointObject& candida
 			continue;
 		
 		// The geometry.
-		auto gap = 0.0;
+		auto limit = 0.0;
+		for (auto const* rule : matching)
+			limit = std::max(limit, (rule->has_mm ? rule->mm : 0) * factor);
+		auto const gap = gapTo(own, position, *other, limit + 0.01);
 		auto centre_distance = -1.0;
 		if (other->getType() == Object::Point)
-		{
-			auto const* point = other->asPoint();
-			centre_distance = std::sqrt(position.distanceSquaredTo(point->getCoordF()));
-			gap = centre_distance - radius - pointRadius(*point);
-		}
-		else if (other->getType() == Object::Path)
-		{
-			auto const* path = other->asPath();
-			auto const closest = path->findClosestPointTo(position);
-			auto const distance = std::sqrt(closest.distance_squared);
-			gap = distance - radius - halfLineWidth(other_symbol);
-			if (isAreaSymbol(other_symbol) && path->isPointInsideArea(position))
-				gap = -distance - radius;
-		}
+			centre_distance = std::sqrt(position.distanceSquaredTo(other->asPoint()->getCoordF()));
 		
 		// The worst broken rule.
 		DistanceViolation worst;
