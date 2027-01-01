@@ -610,7 +610,8 @@ void DistanceCheckTest::isomPairMatrix()
 	}
 	QFile approved(QDir(QFileInfo(QString::fromUtf8(__FILE__)).absolutePath()).absoluteFilePath(QStringLiteral("data/distance_check_isom_matrix.tsv")));
 	QVERIFY(approved.open(QIODevice::ReadOnly));
-	auto const expected_lines = QString::fromUtf8(approved.readAll()).split(QLatin1Char('\n'));
+	// Windows checkouts may turn line endings into CRLF.
+	auto const expected_lines = QString::fromUtf8(approved.readAll()).remove(QLatin1Char('\r')).split(QLatin1Char('\n'));
 	auto const actual_lines = table.split(QLatin1Char('\n'));
 	int differences = 0;
 	for (int i = 0; i < std::max(expected_lines.size(), actual_lines.size()); ++i)
